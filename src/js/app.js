@@ -391,7 +391,14 @@ function renderChart() {
                 y: {
                     reverse: true,
                     grid: { color: '#161b22' },
-                    ticks: { color: '#8b949e', font: { size: 11 }, callback: val => formatNumber(val, 0) }
+                    title: { display: true, text: 'Strike Price (USD)', color: '#8b949e' },
+                    ticks: {
+                        color: '#8b949e',
+                        font: { size: 11 },
+                        callback: function(value) {
+                            return formatNumber(this.getLabelForValue(value), 0);
+                        }
+                    }
                 }
             },
             plugins: {

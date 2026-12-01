@@ -60,6 +60,12 @@ test('chart aggregates global and expiry-filtered volumes without fetching', () 
     assert.equal(chartData.data.datasets[0].data[0], -5);
     assert.equal(chartData.data.datasets[3].data[0], 4);
     assert.equal(chartData.options.scales.x.max, 5.25);
+    const firstStrikeTick = vm.runInContext(
+        'chartInstance.config.options.scales.y.ticks.callback.call({ getLabelForValue: value => chartInstance.config.data.labels[value] }, 0)',
+        context
+    );
+    assert.equal(firstStrikeTick, '100');
+    assert.equal(chartData.options.scales.y.title.text, 'Strike Price (USD)');
 
     expiryFilter.value = '01JAN27';
     vm.runInContext('renderChart();', context);
