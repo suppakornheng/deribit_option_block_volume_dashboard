@@ -104,11 +104,29 @@ test('greatest common factor normalizes multiple strike prices', () => {
     assert.equal(vm.runInContext('greatestCommonFactor([90000, 95000, 100000])', context), 5000);
 });
 
+test('unset payoff IV defaults to 40 percent', () => {
+    const { context } = createHarness();
+    const strategy = {
+        legs: [{ type: 'Call', side: 'buy', strike: 10000, expiry: '01JAN27', entryPriceUsd: 100, size: 1 }]
+    };
+    const timeline = { today: '2026-12-01', expiryDate: '2027-01-01', maxExpiry: Date.parse('2027-01-01T08:00:00Z'), maxDays: 31 };
+    const defaultData = JSON.parse(vm.runInContext(
+        `JSON.stringify(getPayoffChartData(${JSON.stringify(strategy)}, ${JSON.stringify(timeline)}, Date.parse('2026-12-15T08:00:00Z')).data)`,
+        context
+    ));
+    const explicitData = JSON.parse(vm.runInContext(
+        `JSON.stringify(getPayoffChartData(${JSON.stringify({ ...strategy, payoffIv: 40 })}, ${JSON.stringify(timeline)}, Date.parse('2026-12-15T08:00:00Z')).data)`,
+        context
+    ));
+
+    assert.deepEqual(defaultData, explicitData);
+});
+
 test('payoff chart includes a dashed curve evaluated at expiry', () => {
     const { context } = createHarness();
     const strategy = {
         payoffDays: 0,
-        payoffIv: 60,
+        payoffIv: 40,
         legs: [{
             type: 'Call',
             side: 'buy',

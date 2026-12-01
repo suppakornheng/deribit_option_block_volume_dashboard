@@ -6,6 +6,7 @@ let selectedAsset = 'BTC';
 let isFetchingApi = false;
 const AUTO_FETCH_MIN_CONTRACTS = 200;
 const PRICE_REQUEST_DELAY_MS = 1000;
+const DEFAULT_PAYOFF_IV = 40;
 let autoFetchLargeStrategiesStarted = false;
 let autoFetchGeneration = 0;
 // date range filter state (YYYY-MM-DD strings)
@@ -1008,7 +1009,7 @@ function renderStrategiesTable() {
         const ivLabel = document.createElement('label'); ivLabel.className = 'payoff-iv-label';
         const ivInput = document.createElement('input');
         ivInput.type = 'range'; ivInput.min = '10'; ivInput.max = '200'; ivInput.step = '1';
-        ivInput.value = String(Math.min(200, Math.max(10, Number(strategy.payoffIv) || 60)));
+        ivInput.value = String(Math.min(200, Math.max(10, Number(strategy.payoffIv) || DEFAULT_PAYOFF_IV)));
         ivInput.setAttribute('aria-label', 'Implied volatility assumption');
         ivInput.title = 'Black–Scholes estimate with a 0% interest-rate assumption';
         const ivValue = document.createElement('output');
@@ -1143,7 +1144,7 @@ function getPayoffChartData(strategy, timeline, valuationTimestamp = null) {
     const end = Math.max(...strikes) + 10000;
     const step = Math.max(1, Math.round((end - start) / 50));
     const evaluatedAt = valuationTimestamp ?? getPayoffValuationTimestamp(strategy.payoffDays || 0, timeline);
-    const impliedVolatility = Number(strategy.payoffIv) || 60;
+    const impliedVolatility = Number(strategy.payoffIv) || DEFAULT_PAYOFF_IV;
     const labels = [];
     const data = [];
 
