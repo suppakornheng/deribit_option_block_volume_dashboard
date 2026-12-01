@@ -1117,9 +1117,28 @@ function calculateStrategyPayoff(strategy, underlying, valuationTimestamp, impli
     }, 0);
 }
 
+function greatestCommonFactor(values) {
+    const integers = values
+        .map(value => Math.abs(Math.round(Number(value))))
+        .filter(value => Number.isSafeInteger(value) && value > 0);
+    if (integers.length === 0) return 1;
+
+    return integers.reduce((factor, value) => {
+        let left = factor;
+        let right = value;
+        while (right !== 0) {
+            const remainder = left % right;
+            left = right;
+            right = remainder;
+        }
+        return left;
+    });
+}
+
 function getPayoffChartData(strategy, timeline, valuationTimestamp = null) {
     const strikes = strategy.legs.map(leg => Number(leg.strike)).filter(Number.isFinite);
-    if (strikes.length === 0) return { labels: [], data: [] };
+    if (strikes.length === 0) return { labels: [], data: [], normalizationFactor: 1 };
+    const normalizationFactor = greatestCommonFactor(strikes);
     const start = Math.max(0, Math.min(...strikes) - 10000);
     const end = Math.max(...strikes) + 10000;
     const step = Math.max(1, Math.round((end - start) / 50));
@@ -1132,39 +1151,39 @@ function getPayoffChartData(strategy, timeline, valuationTimestamp = null) {
         labels.push(underlying);
         data.push(calculateStrategyPayoff(strategy, underlying, evaluatedAt, impliedVolatility));
     }
-    return { labels, data };
+    return { labels, data, normalizationFactor };
 }
 
 function updatePayoffMiniChart(strategy, canvas, timeline) {
     const chart = canvas.payoffChart;
     if (!chart) return;
-    const { labels, data } = getPayoffChartData(strategy, timeline);
+    const { labels, data, normalizationFactor } = getPayoffChartData(strategy, timeline);
     const expiryData = getPayoffChartData(strategy, timeline, timeline.maxExpiry).data;
-    chart.data.labels = labels;
-    chart.data.datasets[0].data = labels.map(() => 0);
-    chart.data.datasets[1].data = expiryData;
-    chart.data.datasets[2].data = data;
+    chart.data.datasets[0].data = labels.map(price => ({ x: price / normalizationFactor, y: 0 }));
+    chart.data.datasets[1].data = labels.map((price, index) => ({ x: price / normalizationFactor, y: expiryData[index] / normalizationFactor }));
+    chart.data.datasets[2].data = labels.map((price, index) => ({ x: price / normalizationFactor, y: data[index] / normalizationFactor }));
     chart.update('none');
 }
 
 function renderPayoffMiniChart(strategy, canvas, timeline) {
     try {
-        const { labels, data } = getPayoffChartData(strategy, timeline);
+        const { labels, data, normalizationFactor } = getPayoffChartData(strategy, timeline);
         const expiryData = getPayoffChartData(strategy, timeline, timeline.maxExpiry).data;
 
-        // eslint-disable-next-line no-unused-vars
-        // add a zero-profit baseline dataset so charts show the zero line
-        const zeroData = labels.map(() => 0);
+        const zeroData = labels.map(price => ({ x: price / normalizationFactor, y: 0 }));
+        const expiryPoints = labels.map((price, index) => ({ x: price / normalizationFactor, y: expiryData[index] / normalizationFactor }));
+        const selectedDatePoints = labels.map((price, index) => ({ x: price / normalizationFactor, y: data[index] / normalizationFactor }));
         const mini = new Chart(canvas.getContext('2d'), {
             type: 'line',
-            data: { labels, datasets: [
+            data: { datasets: [
                 { label: 'Zero P&L', data: zeroData, borderColor: '#9ca3af', borderWidth: 1, pointRadius: 0, borderDash: [4,4], fill: false, tension: 0, order: 0 },
-                { label: 'Expiry', data: expiryData, borderColor: 'rgba(185, 196, 203, 0.7)', borderWidth: 1.5, pointRadius: 0, borderDash: [6,4], fill: false, tension: 0, order: 2 },
-                { label: 'Selected date', data, borderColor: '#78d5ad', borderWidth: 1.5, pointRadius: 0, fill: true, backgroundColor: 'rgba(120,213,173,0.08)', order: 1 }
+                { label: 'Expiry', data: expiryPoints, borderColor: 'rgba(185, 196, 203, 0.7)', borderWidth: 1.5, pointRadius: 0, borderDash: [6,4], fill: false, tension: 0, order: 2 },
+                { label: 'Selected date', data: selectedDatePoints, borderColor: '#78d5ad', borderWidth: 1.5, pointRadius: 0, fill: true, backgroundColor: 'rgba(120,213,173,0.08)', order: 1 }
             ] },
             options: {
                 responsive: true,
                 maintainAspectRatio: false,
+                parsing: false,
                 interaction: {
                     mode: 'index',
                     intersect: false
@@ -1188,19 +1207,33 @@ function renderPayoffMiniChart(strategy, canvas, timeline) {
                         filter: item => item.datasetIndex !== 0,
                         callbacks: {
                             title: (items) => {
-                                // Chart.js provides label in items[0].label as underlying price
-                                return `X: Price ${formatNumber(items[0]?.label, 2)}`;
+                                return `X: Price ${formatNumber((items[0]?.parsed?.x || 0) * normalizationFactor, 0)}`;
                             },
                             label: (context) => {
                                 const y = context.parsed && context.parsed.y != null ? context.parsed.y : context.raw;
-                                return `${context.dataset.label}: P&L ${formatNumber(y, 2)}`;
+                                const usdPnl = y * normalizationFactor;
+                                const formattedUsd = usdPnl < 0
+                                    ? `-$${formatNumber(Math.abs(usdPnl), 2)}`
+                                    : `$${formatNumber(usdPnl, 2)}`;
+                                return `${context.dataset.label}: ${formatNumber(y, 2)} (${formattedUsd})`;
                             }
                         }
                     }
                 },
                 scales: {
-                        x: { display: true, title: { display: true, text: 'Underlying Price (USD)', color: '#9ca3af' }, ticks: { callback: val => formatNumber(val, 0) } },
-                    y: { display: true, title: { display: true, text: 'Modeled P&L (USD)', color: '#9ca3af' }, ticks: { callback: val => formatNumber(val, 2) } }
+                        x: {
+                            type: 'linear',
+                            display: true,
+                            title: { display: true, text: 'Underlying / Strike Price (USD)', color: '#9ca3af' },
+                            min: labels[0] / normalizationFactor,
+                            max: labels[labels.length - 1] / normalizationFactor,
+                            ticks: { callback: value => formatNumber(value * normalizationFactor, 0) }
+                        },
+                    y: {
+                        display: true,
+                        title: { display: true, text: `Modeled P&L ($${formatNumber(normalizationFactor, 0)})`, color: '#9ca3af' },
+                        ticks: { callback: value => formatNumber(value, 2) }
+                    }
                 }
             }
         });

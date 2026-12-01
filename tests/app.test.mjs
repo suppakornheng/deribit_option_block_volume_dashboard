@@ -99,6 +99,11 @@ test('strategy payoff uses time value before expiry and contract size at expiry'
     assert.ok(beforeExpiry > -20, 'an at-the-money option retains time value before expiry');
 });
 
+test('greatest common factor normalizes multiple strike prices', () => {
+    const { context } = createHarness();
+    assert.equal(vm.runInContext('greatestCommonFactor([90000, 95000, 100000])', context), 5000);
+});
+
 test('payoff chart includes a dashed curve evaluated at expiry', () => {
     const { context } = createHarness();
     const strategy = {
@@ -118,13 +123,25 @@ test('payoff chart includes a dashed curve evaluated at expiry', () => {
         const timeline = { today: '2026-11-22', expiryDate: '2027-01-01', maxExpiry: Date.parse('2027-01-01T08:00:00Z'), maxDays: 40 };
         renderPayoffMiniChart(${JSON.stringify(strategy)}, canvas, timeline);
         const datasets = canvas.payoffChart.config.data.datasets;
-        const tooltipFilterHidesBaseline = canvas.payoffChart.config.options.plugins.tooltip.filter({ datasetIndex: 0 });
-        return JSON.stringify({ datasets, tooltipFilterHidesBaseline });
+        const config = canvas.payoffChart.config;
+        const tooltipFilterHidesBaseline = config.options.plugins.tooltip.filter({ datasetIndex: 0 });
+        const xTickAtStrike = config.options.scales.x.ticks.callback(1);
+        const expiryTooltip = config.options.plugins.tooltip.callbacks.label({
+            parsed: { y: datasets[1].data[25].y },
+            dataset: datasets[1]
+        });
+        return JSON.stringify({ datasets, tooltipFilterHidesBaseline, xTickAtStrike, xAxis: config.options.scales.x, yAxis: config.options.scales.y, expiryTooltip });
     })()`, context));
 
     assert.deepEqual(result.datasets.map(dataset => dataset.label), ['Zero P&L', 'Expiry', 'Selected date']);
     assert.deepEqual(result.datasets[1].borderDash, [6, 4]);
-    assert.equal(result.datasets[1].data[25], -200);
+    assert.equal(result.datasets[1].data[25].y, -0.02);
+    assert.equal(result.datasets[1].data[25].x, 1);
+    assert.equal(result.xTickAtStrike, '10,000');
+    assert.equal(result.xAxis.type, 'linear');
+    assert.equal(result.xAxis.title.text, 'Underlying / Strike Price (USD)');
+    assert.equal(result.yAxis.title.text, 'Modeled P&L ($10,000)');
+    assert.equal(result.expiryTooltip, 'Expiry: -0.02 (-$200.00)');
     assert.equal(result.tooltipFilterHidesBaseline, false);
 });
 
