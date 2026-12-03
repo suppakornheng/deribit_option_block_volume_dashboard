@@ -202,7 +202,7 @@ test('automatic quote requests run sequentially from largest RFQ to smallest', a
     const requestOrder = [];
     const { context, fetchStatus, getAnimationFrame } = createHarness(async url => {
         requestOrder.push(decodeURIComponent(new URL(url).searchParams.get('instrument_name')));
-        return { ok: true, json: async () => ({ result: { last_price: 0.03, index_price: 90000 } }) };
+        return { ok: true, json: async () => ({ result: { best_bid_price: 0.02, best_ask_price: 0.03, last_price: 0.03, index_price: 90000 } }) };
     });
     const strategies = [
         { id: 'small', legs: [{ instrument: 'BTC-28DEC26-100000-C', size: 199, entryPrice: 0.02, side: 'buy' }] },
@@ -249,7 +249,7 @@ test('strategy view applies date filters and computes shared net values', () => 
 test('concurrent quote lookups share a request and later use the cache', async () => {
     const { context, getFetchCalls } = createHarness(async () => ({
         ok: true,
-        json: async () => ({ result: { last_price: 0.03, index_price: 90000 } })
+        json: async () => ({ result: { best_bid_price: 0.02, best_ask_price: 0.04, last_price: 0.03, index_price: 90000 } })
     }));
     const instrument = 'BTC-28DEC26-100000-C';
     const source = `fetchCurrentPricesForInstruments([${JSON.stringify(instrument)}])`;
@@ -259,19 +259,62 @@ test('concurrent quote lookups share a request and later use the cache', async (
         vm.runInContext(source, context)
     ]);
     assert.equal(getFetchCalls(), 1);
-    assert.equal(first[instrument].price, 0.03);
+    assert.equal(first[instrument].bestAskPrice, 0.04);
+    assert.equal(first[instrument].bestBidPrice, 0.02);
     assert.equal(second[instrument].indexPrice, 90000);
 
     const cached = await vm.runInContext(source, context);
     assert.equal(getFetchCalls(), 1);
-    assert.equal(cached[instrument].price, 0.03);
+    assert.equal(cached[instrument].bestAskPrice, 0.04);
+    assert.equal(cached[instrument].bestBidPrice, 0.02);
+});
+
+test('strategy prices buys at ask and sells at bid', async () => {
+    const { context, getFetchCalls } = createHarness(async () => ({
+        ok: true,
+        json: async () => ({ result: { best_bid_price: 0.02, best_ask_price: 0.04, last_price: 0.03, index_price: 90000 } })
+    }));
+    const strategy = {
+        id: 'side-aware-quotes',
+        legs: [
+            { instrument: 'BTC-28DEC26-100000-C', size: 1, entryPrice: 0.03, side: 'buy' },
+            { instrument: 'BTC-28DEC26-100000-C', size: 1, entryPrice: 0.03, side: 'sell' }
+        ]
+    };
+    vm.runInContext(`parsedStrategies = ${JSON.stringify([strategy])}`, context);
+
+    await vm.runInContext("fetchStrategyPrices('side-aware-quotes', false)", context);
+    const result = JSON.parse(vm.runInContext('JSON.stringify(parsedStrategies[0])', context));
+
+    assert.deepEqual(result.legs.map(leg => leg.currentPrice), [0.04, 0.02]);
+    assert.equal(result.pnl, 0.02);
+    assert.equal(getFetchCalls(), 1);
+});
+
+test('strategy does not fall back to last price when its side quote is missing', async () => {
+    const { context } = createHarness(async () => ({
+        ok: true,
+        json: async () => ({ result: { best_bid_price: 0.02, best_ask_price: null, last_price: 0.03, index_price: 90000 } })
+    }));
+    const strategy = {
+        id: 'missing-ask',
+        legs: [{ instrument: 'BTC-28DEC26-100000-C', size: 1, entryPrice: 0.03, side: 'buy' }]
+    };
+    vm.runInContext(`parsedStrategies = ${JSON.stringify([strategy])}`, context);
+
+    const succeeded = await vm.runInContext("fetchStrategyPrices('missing-ask', false)", context);
+    const result = JSON.parse(vm.runInContext('JSON.stringify(parsedStrategies[0])', context));
+
+    assert.equal(succeeded, false);
+    assert.equal(result.legs[0].currentPrice, undefined);
+    assert.equal(result.priceFetchState, 'failed');
 });
 
 test('ticker requests are serialized with a one-second interval', async () => {
     const requestOrder = [];
     const { context, timeoutDelays } = createHarness(async url => {
         requestOrder.push(new URL(url).searchParams.get('instrument_name'));
-        return { ok: true, json: async () => ({ result: { last_price: 0.03, index_price: 90000 } }) };
+        return { ok: true, json: async () => ({ result: { best_bid_price: 0.02, best_ask_price: 0.03, last_price: 0.03, index_price: 90000 } }) };
     });
 
     await vm.runInContext(`fetchCurrentPricesForInstruments(['BTC-A', 'BTC-B', 'BTC-C'])`, context);
@@ -286,7 +329,7 @@ test('HTTP 400 leaves successful legs visible after the queue rerenders', async 
         const instrument = new URL(url).searchParams.get('instrument_name');
         requestOrder.push(instrument);
         if (instrument === 'BTC-BAD') return { ok: false, json: async () => ({}) };
-        return { ok: true, json: async () => ({ result: { last_price: 0.03, index_price: 90000 } }) };
+        return { ok: true, json: async () => ({ result: { best_bid_price: 0.02, best_ask_price: 0.03, last_price: 0.03, index_price: 90000 } }) };
     });
     const strategy = {
         id: 'http-400-partial',
@@ -307,7 +350,7 @@ test('HTTP 400 leaves successful legs visible after the queue rerenders', async 
 test('one rejected in-flight quote does not discard successful leg prices', async () => {
     const { context, getFetchCalls } = createHarness(async () => ({
         ok: true,
-        json: async () => ({ result: { last_price: 0.03, index_price: 90000 } })
+        json: async () => ({ result: { best_bid_price: 0.02, best_ask_price: 0.03, last_price: 0.03, index_price: 90000 } })
     }));
     const strategy = {
         id: 'partial-quote',

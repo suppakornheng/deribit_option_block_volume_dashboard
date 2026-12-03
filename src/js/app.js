@@ -718,9 +718,10 @@ async function fetchStrategyPrices(strategyId, renderOnUpdate = true) {
 
         strategy.legs.forEach(leg => {
             const quote = priceMap[leg.instrument];
-            if (quote?.price == null) return;
+            const currentPrice = leg.side === 'buy' ? quote?.bestAskPrice : quote?.bestBidPrice;
+            if (currentPrice == null) return;
 
-            leg.currentPrice = quote.price;
+            leg.currentPrice = currentPrice;
             if (quote.indexPrice != null) leg.currentIndexPrice = quote.indexPrice;
             const legPnl = (leg.currentPrice - leg.entryPrice) * leg.size * (leg.side === 'buy' ? 1 : -1);
             leg.pnl = legPnl;
@@ -779,8 +780,12 @@ async function fetchCurrentPricesForInstruments(instruments) {
     const uniqueInstruments = [...new Set(instruments)];
     const settledResults = await Promise.allSettled(uniqueInstruments.map(async inst => {
         const cached = priceCache.store[inst];
-        if (cached && (now - cached.ts) < priceCache.ttl) {
-            return [inst, { price: cached.price, indexPrice: cached.indexPrice ?? null }];
+        if (cached && (now - cached.ts) < priceCache.ttl && (cached.bestBidPrice != null || cached.bestAskPrice != null)) {
+            return [inst, {
+                bestBidPrice: cached.bestBidPrice ?? null,
+                bestAskPrice: cached.bestAskPrice ?? null,
+                indexPrice: cached.indexPrice ?? null
+            }];
         }
 
         let request = priceCache.inflight[inst];
@@ -792,18 +797,14 @@ async function fetchCurrentPricesForInstruments(instruments) {
                 if (!res.ok) return null;
                 const payload = await res.json();
                 const r = payload.result || {};
-                let price = r.last_price ?? r.last ?? r.last_trade_price ?? null;
-                if (!price) {
-                    const bid = r.best_bid_price || null;
-                    const ask = r.best_ask_price || null;
-                    if (bid != null && ask != null) price = (bid + ask) / 2;
-                }
-                if (price != null) {
-                    const numP = Number(price);
+                const toFinitePrice = value => value == null || !Number.isFinite(Number(value)) ? null : Number(value);
+                const bestBidPrice = toFinitePrice(r.best_bid_price);
+                const bestAskPrice = toFinitePrice(r.best_ask_price);
+                if (bestBidPrice != null || bestAskPrice != null) {
                     const indexPrice = Number(r.index_price) || null;
-                    const quote = { price: numP, indexPrice, ts: Date.now() };
+                    const quote = { bestBidPrice, bestAskPrice, indexPrice, ts: Date.now() };
                     priceCache.store[inst] = quote;
-                    return { price: numP, indexPrice };
+                    return { bestBidPrice, bestAskPrice, indexPrice };
                 }
             } catch (e) {
                 console.warn('fetch price failed for', inst, e);
