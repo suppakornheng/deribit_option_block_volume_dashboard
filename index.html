@@ -3757,7 +3757,7 @@
       const maxRef = Math.max(...(strikes.length ? strikes : [liveSpot]), liveSpot, oneSigmaHigh || liveSpot * 1.1);
       const pad = Math.max(2500, Math.round((maxRef - minRef) * 0.28));
       const start = Math.max(200, Math.round((minRef - pad) / 100) * 100);
-      const end = Math.round((maxRef + pad) / 100) * 100);
+      const end = Math.round((maxRef + pad) / 100) * 100;
       const step = Math.max(20, Math.round((end - start) / 110));
 
       const xGridSet = new Set();
