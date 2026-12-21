@@ -1,0 +1,138 @@
+/* ==========================================================================
+   V3.1 Matte Low-Glare Overrides, Dual DH Layout & Animations
+   ========================================================================== */
+
+/* V3.1 Matte Low-Glare Overrides & Dual Vanilla Side-by-Side Layout */
+.pulse-strip {
+  background: #0f1217;
+}
+
+.dot.live,
+.dot.demo {
+  box-shadow: none;
+}
+
+.command-bar {
+  background: rgba(23, 27, 34, 0.94);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+}
+
+.drawer-panel {
+  background: #151921;
+}
+
+.tier-strip {
+  background: rgba(20, 24, 32, 0.75);
+}
+
+.badge-pos,
+.pnl-pos,
+.btn-emerald {
+  color: #4cc394 !important;
+}
+
+.badge-neg,
+.pnl-neg,
+.btn-danger {
+  color: #e57373 !important;
+}
+
+.badge-warn,
+.pnl-warn,
+.btn-amber {
+  color: #e2ad56 !important;
+}
+
+.badge-cyan,
+.pnl-cyan,
+.btn-cyan {
+  color: #56b6c8 !important;
+}
+
+.badge-purple,
+.btn-purple {
+  color: #b392eb !important;
+}
+
+.badge-info {
+  background: rgba(75, 123, 236, 0.12);
+  color: #7ea3f4;
+  border-color: rgba(75, 123, 236, 0.28);
+}
+
+.action-translation-banner.copy-mode {
+  background: rgba(46, 189, 133, 0.08);
+  color: #4cc394;
+}
+
+.action-translation-banner.fade-mode {
+  background: rgba(56, 163, 184, 0.09);
+  color: #56b6c8;
+}
+
+.dh-dual-grid {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 14px;
+  align-items: start;
+}
+
+@media (max-width:1160px) {
+  .dh-dual-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.vanilla-side-card {
+  background: var(--surface);
+  border: 1px solid rgba(155, 114, 223, 0.32);
+  border-radius: var(--radius);
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.vanilla-side-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vanilla-payoff-box {
+  position: relative;
+  height: 195px;
+  width: 100%;
+}
+
+.portfolio-row-click {
+  cursor: pointer;
+  transition: background 0.14s ease;
+}
+
+.portfolio-row-click:hover td {
+  background: var(--surface-hover) !important;
+}
+
+@keyframes flashTargetCard {
+  0% {
+    box-shadow: 0 0 0 2px var(--brand);
+  }
+
+  100% {
+    box-shadow: none;
+  }
+}
+
+.card-jump-highlight {
+  animation: flashTargetCard 2.2s ease-out;
+}
+
+a[data-link-removed],
+a[href*="zPythonSafez"]:not([onclick]) {
+  pointer-events: none !important;
+  cursor: default !important;
+  opacity: .6
+}
