@@ -18,7 +18,7 @@ function updatePulseAndKpis() {
   }
 
   document.getElementById('kpiRegimeState').textContent = marketRegime.trend;
-  document.getElementById('kpiRegimeSub').textContent = '7d: ' + (marketRegime.ret7d >= 0 ? '+' : '') + formatNumber(marketRegime.ret7d, 1) + '% \u00B7 30d: ' + (marketRegime.ret30d >= 0 ? '+' : '') + formatNumber(marketRegime.ret30d, 1) + '% \u00B7 RV: ' + formatNumber(marketRegime.rv7d, 1) + '%';
+  document.getElementById('kpiRegimeSub').textContent = '7d: ' + (marketRegime.ret7d >= 0 ? '+' : '') + formatNumber(marketRegime.ret7d, 1) + '% · 30d: ' + (marketRegime.ret30d >= 0 ? '+' : '') + formatNumber(marketRegime.ret30d, 1) + '% · RV: ' + formatNumber(marketRegime.rv7d, 1) + '%';
 
   let callVol = 0, putVol = 0;
   globalDataset.forEach(r => { if (r.category.startsWith('Call')) callVol += r.volume; else putVol += r.volume; });
@@ -28,30 +28,30 @@ function updatePulseAndKpis() {
   document.getElementById('pulseSyncAge').textContent = chainBook.lastSyncMs ? new Date(chainBook.lastSyncMs).toTimeString().split(' ')[0] : 'Pending';
 
   const signals = parsedStrategies.filter(s => s.isSignal);
-  const insiders = parsedStrategies.filter(s => s.isInsider);
+  const insiderList = parsedStrategies.filter(s => s.isInsider);
   const megaList = parsedStrategies.filter(s => s.isTier3Mega);
   const dhList = parsedStrategies.filter(s => s.hasHedge);
   const cheaper = parsedStrategies.filter(s => isCheaperThanWhale(s));
 
   document.getElementById('kpiTotalCombos').textContent = formatNumber(parsedStrategies.length, 0);
-  document.getElementById('kpiTotalContracts').textContent = formatNumber(rawFetchedRfqs.length, 0) + ' raw clips \u00B7 ' + formatNumber(dhList.length, 0) + ' DH synthetic';
-  document.getElementById('kpiCopySignals').textContent = signals.length + ' T1 \u00B7 ' + insiders.length + ' Insider';
-  document.getElementById('kpiCheaperCount').textContent = megaList.length + ' Mega \u00B7 ' + dhList.length + ' DH \u00B7 ' + cheaper.length + ' Better Px';
+  document.getElementById('kpiTotalContracts').textContent = formatNumber(rawFetchedRfqs.length, 0) + ' raw clips · ' + formatNumber(dhList.length, 0) + ' DH synthetic';
+  document.getElementById('kpiCopySignals').textContent = formatNumber(signals.length, 0) + ' Signals (' + insiderList.length + ' Insider)';
+  document.getElementById('kpiCheaperCount').textContent = insiderList.length + ' Insider · ' + megaList.length + ' T3 Mega · ' + cheaper.length + ' Better Px';
 
   const cap = getPortfolioCapState();
   const openPct = (cap.totalOpenUsd / cap.bankroll) * 100.0, friPct = (cap.peakExpUsd / cap.bankroll) * 100.0;
   document.getElementById('kpiMyOpenRisk').textContent = fmtUsd(cap.totalOpenUsd, 0);
-  document.getElementById('kpiMyOpenPnl').textContent = 'Fri Peak: ' + formatNumber(friPct, 1) + '%/' + v2Settings.maxExpiryCapPct + '% \u00B7 Tot: ' + formatNumber(openPct, 1) + '%/' + v2Settings.maxOpenCapPct + '%';
+  document.getElementById('kpiMyOpenPnl').textContent = 'Fri Peak: ' + formatNumber(friPct, 1) + '%/' + v2Settings.maxExpiryCapPct + '% · Tot: ' + formatNumber(openPct, 1) + '%/' + v2Settings.maxOpenCapPct + '%';
 
-  const megaMin = v2Settings.megaWhaleMinContracts || v2Settings.tier3MinContracts || 200;
-  const elT3 = document.getElementById('tabT3MinLbl'); if (elT3) elT3.textContent = formatNumber(megaMin, 0);
-  const elAll = document.getElementById('tabCountAll'); if (elAll) elAll.textContent = parsedStrategies.length;
-  const elSig = document.getElementById('tabCountSignals'); if (elSig) elSig.textContent = signals.length;
-  const elIns = document.getElementById('tabCountInsider'); if (elIns) elIns.textContent = insiders.length;
-  const elMeg = document.getElementById('tabCountMega'); if (elMeg) elMeg.textContent = megaList.length;
-  const elHed = document.getElementById('tabCountHedged'); if (elHed) elHed.textContent = dhList.length;
-  const elChp = document.getElementById('tabCountCheaper'); if (elChp) elChp.textContent = cheaper.length;
-  const elPrt = document.getElementById('tabCountPortfolio'); if (elPrt) elPrt.textContent = activeCopies.length;
+  document.getElementById('tabT3MinLbl').textContent = formatNumber(v2Settings.tier3MinContracts, 0);
+  document.getElementById('tabCountAll').textContent = parsedStrategies.length;
+  document.getElementById('tabCountSignals').textContent = signals.length;
+  document.getElementById('tabCountMega').textContent = megaList.length;
+  const insiderTabEl = document.getElementById('tabCountInsider');
+  if (insiderTabEl) insiderTabEl.textContent = insiderList.length;
+  document.getElementById('tabCountHedged').textContent = dhList.length;
+  document.getElementById('tabCountCheaper').textContent = cheaper.length;
+  document.getElementById('tabCountPortfolio').textContent = activeCopies.length;
 }
 
 function setViewTab(tab) {
@@ -161,5 +161,40 @@ function copyOrderTicket(strategyId, btnEl, forceType = null) {
       btnEl.textContent = '\u2713 Copied';
       setTimeout(() => { btnEl.textContent = orig; }, 1300);
     }).catch(() => { });
+  }
+}
+
+
+function copyRawRfqJson(strategyId, btnEl, pretty = false) {
+  const s = parsedStrategies.find(x => x.id === String(strategyId));
+  if (!s) return;
+  const wantIds = new Set((s.clipIds && s.clipIds.length ? s.clipIds : [s.id]).map(String));
+  let matched = rawFetchedRfqs.filter((r, idx) => wantIds.has(String(r.id ?? r.request_id ?? ('rfq_' + idx))));
+  if (!matched.length) {
+    matched = [{
+      id: Number.isFinite(Number(s.id)) ? Number(s.id) : s.id,
+      timestamp: s.timestamp,
+      amount: s.amount,
+      direction: s.rfqDirection,
+      combo_id: s.comboId,
+      index_prices: { [selectedAsset.toLowerCase() + '_usd']: s.btcPriceAtEntry },
+      legs: s.legs.filter(l => !l.isFuture).map(l => ({
+        instrument_name: l.instrument,
+        direction: l.side,
+        price: l.entryPrice,
+        ratio: l.ratio || 1
+      }))
+    }];
+  }
+  const text = pretty
+    ? JSON.stringify(matched.length === 1 ? matched[0] : matched, null, 2)
+    : matched.map(obj => JSON.stringify(obj)).join('\n');
+
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(text).then(() => {
+      const orig = btnEl.textContent;
+      btnEl.textContent = pretty ? '✓ Pretty' : (matched.length > 1 ? '✓ ' + matched.length + ' JSONL' : '✓ JSONL');
+      setTimeout(() => { btnEl.textContent = orig; }, 1300);
+    }).catch(() => {});
   }
 }

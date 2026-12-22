@@ -203,28 +203,25 @@ function loadSampleDemoDataset() {
     const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
     return d.getUTCDate() + months[d.getUTCMonth()] + String(d.getUTCFullYear()).slice(-2);
   };
-  const exp7d = fmtExp(7), exp14d = fmtExp(14), exp21d = fmtExp(21), now = Date.now(), spot = 63263.66;
+  const exp7d = fmtExp(7), exp14d = fmtExp(14), exp21d = fmtExp(21), exp45d = fmtExp(45), now = Date.now(), spot = 63263.66;
   Object.assign(marketRegime, { trend: 'Range / Chop', volRegime: 'Low RV (<40%)', ret7d: 1.2, ret30d: 4.5, rv7d: 36.8, candles1h: [], updatedAtMs: now });
 
   const sampleRfqs = [
     {
-      id: 60155, timestamp: now - 120000, amount: 500, direction: 'buy', mark_price: 0.0004, combo_id: 'INSIDER-DIAG-60155',
-      trades: [{ price: 0.0004, amount: 500, direction: 'buy' }],
+      id: 48688, timestamp: now - 60000, amount: 40, direction: 'buy', mark_price: 0.0148, combo_id: 'PCAL-68000',
+      trades: [{ price: 0.0150, amount: 40, direction: 'buy' }],
       legs: [
-        { price: 0.0163, instrument_name: 'BTC-' + exp7d + '-62000-P', direction: 'buy', ratio: 1 },
-        { price: 0.0142, instrument_name: 'BTC-' + exp14d + '-60000-P', direction: 'sell', ratio: 1 },
-        { price: 0.0017, instrument_name: 'BTC-' + exp14d + '-74000-C', direction: 'sell', ratio: 1 }
+        { instrument_name: 'BTC-' + exp14d + '-68000-P', direction: 'sell', price: 0.0790, ratio: 1 },
+        { instrument_name: 'BTC-' + exp45d + '-68000-P', direction: 'buy', price: 0.0940, ratio: 1 }
       ],
       index_prices: { btc_usd: spot }
     },
     {
-      id: 63220, timestamp: now - 180000, amount: 500, direction: 'buy', mark_price: -0.0015, combo_id: 'INSIDER-CREDIT-63220',
-      trades: [{ price: -0.0015, amount: 500, direction: 'buy' }],
+      id: 60155, timestamp: now - 120000, amount: 200, direction: 'buy', mark_price: 0.0018, combo_id: 'CDIAG-INSIDER',
+      trades: [{ price: 0.0020, amount: 200, direction: 'buy' }],
       legs: [
-        { price: 0.0083, instrument_name: 'BTC-' + exp7d + '-74000-C', direction: 'sell', ratio: 1 },
-        { price: 0.0121, instrument_name: 'BTC-' + exp14d + '-74000-C', direction: 'sell', ratio: 1 },
-        { price: 0.0520, instrument_name: 'BTC-' + exp21d + '-58000-P', direction: 'sell', ratio: 1 },
-        { price: 0.0709, instrument_name: 'BTC-' + exp21d + '-60000-P', direction: 'buy', ratio: 1 }
+        { instrument_name: 'BTC-' + exp7d + '-67000-C', direction: 'sell', price: 0.0078, ratio: 2 },
+        { instrument_name: 'BTC-' + exp45d + '-65000-C', direction: 'buy', price: 0.0176, ratio: 1 }
       ],
       index_prices: { btc_usd: spot }
     },
@@ -265,13 +262,6 @@ function loadSampleDemoDataset() {
   chainBook.btcSpot = 63520; chainBook.perpBid = 63518.5; chainBook.perpAsk = 63521.5; chainBook.ethSpot = 3140; chainBook.atmIv = 38.2; chainBook.lastSyncMs = now;
   const demoBook = {
     'BTC-PERPETUAL': { isFuture: true, openInterest: 12500000, bidPrice: 63518.5, askPrice: 63521.5, underlyingPrice: 63520 },
-    ['BTC-' + exp7d + '-62000-P']: { isFuture: false, openInterest: 680, bidPrice: 0.0185, askPrice: 0.0192, markIv: 39.2, underlyingPrice: 63520 },
-    ['BTC-' + exp7d + '-58000-P']: { isFuture: false, openInterest: 540, bidPrice: 0.0048, askPrice: 0.0053, markIv: 41.0, underlyingPrice: 63520 },
-    ['BTC-' + exp7d + '-74000-C']: { isFuture: false, openInterest: 590, bidPrice: 0.0068, askPrice: 0.0074, markIv: 40.1, underlyingPrice: 63520 },
-    ['BTC-' + exp14d + '-60000-P']: { isFuture: false, openInterest: 620, bidPrice: 0.0148, askPrice: 0.0155, markIv: 39.8, underlyingPrice: 63520 },
-    ['BTC-' + exp14d + '-74000-C']: { isFuture: false, openInterest: 610, bidPrice: 0.0105, askPrice: 0.0112, markIv: 40.4, underlyingPrice: 63520 },
-    ['BTC-' + exp21d + '-58000-P']: { isFuture: false, openInterest: 490, bidPrice: 0.0505, askPrice: 0.0518, markIv: 41.2, underlyingPrice: 63520 },
-    ['BTC-' + exp21d + '-60000-P']: { isFuture: false, openInterest: 510, bidPrice: 0.0702, askPrice: 0.0716, markIv: 41.0, underlyingPrice: 63520 },
     ['BTC-' + exp7d + '-65000-C']: { isFuture: false, openInterest: 340, bidPrice: 0.0242, askPrice: 0.0248, markIv: 37.8, underlyingPrice: 63520 },
     ['BTC-' + exp7d + '-61000-P']: { isFuture: false, openInterest: 295, bidPrice: 0.0086, askPrice: 0.0090, markIv: 38.5, underlyingPrice: 63520 },
     ['BTC-' + exp7d + '-63000-C']: { isFuture: false, openInterest: 210, bidPrice: 0.0210, askPrice: 0.0216, markIv: 37.9, underlyingPrice: 63520 },
@@ -280,7 +270,11 @@ function loadSampleDemoDataset() {
     ['BTC-' + exp14d + '-63000-C']: { isFuture: false, openInterest: 520, bidPrice: 0.0222, askPrice: 0.0228, markIv: 39.0, underlyingPrice: 63520 },
     ['BTC-' + exp14d + '-63000-P']: { isFuture: false, openInterest: 510, bidPrice: 0.0202, askPrice: 0.0208, markIv: 39.1, underlyingPrice: 63520 },
     ['BTC-' + exp14d + '-61000-P']: { isFuture: false, openInterest: 410, bidPrice: 0.0162, askPrice: 0.0168, markIv: 39.8, underlyingPrice: 63520 },
-    ['BTC-' + exp14d + '-57000-P']: { isFuture: false, openInterest: 390, bidPrice: 0.0064, askPrice: 0.0069, markIv: 41.5, underlyingPrice: 63520 }
+    ['BTC-' + exp14d + '-57000-P']: { isFuture: false, openInterest: 390, bidPrice: 0.0064, askPrice: 0.0069, markIv: 41.5, underlyingPrice: 63520 },
+    ['BTC-' + exp14d + '-68000-P']: { isFuture: false, openInterest: 460, bidPrice: 0.0765, askPrice: 0.0785, markIv: 40.6, underlyingPrice: 63520 },
+    ['BTC-' + exp45d + '-68000-P']: { isFuture: false, openInterest: 520, bidPrice: 0.0935, askPrice: 0.0955, markIv: 43.2, underlyingPrice: 63520 },
+    ['BTC-' + exp7d + '-67000-C']: { isFuture: false, openInterest: 610, bidPrice: 0.0072, askPrice: 0.0077, markIv: 38.4, underlyingPrice: 63520 },
+    ['BTC-' + exp45d + '-65000-C']: { isFuture: false, openInterest: 740, bidPrice: 0.0178, askPrice: 0.0185, markIv: 42.8, underlyingPrice: 63520 }
   };
   chainBook.items = demoBook;
   Object.entries(demoBook).forEach(([k, v]) => { chainBook.baselineOi[k] = v.isFuture ? v.openInterest : Math.max(10, v.openInterest - 130); });
@@ -288,7 +282,7 @@ function loadSampleDemoDataset() {
   selectedAsset = 'BTC';
   globalDataset = parseRawJsonLines(sampleRfqs.map(r => JSON.stringify(r)).join('\n'));
   updateExpiryFilterDropdown();
-  swapScreenToDashboard('SAMPLE DATA PREVIEW (V4)', true);
-  showBanner('Sample Data V4 Loaded: Inspect #60155 & #63220 (500 cts SIG_INSIDER Financed Diagonals w/ Front-Expiry Plateau RR), #48610 (S5 DH Synthetic Straddle + Vanilla Twin), and #48620 (240 cts Mega S2 Fade)!', 'warn');
+  swapScreenToDashboard('SAMPLE DATA PREVIEW (V4.1)', true);
+  showBanner('V4.1 Sample Data Loaded: Open #48688 (Bybit-Style Put Calendar Tent RR + BE ±10k), #60155 (Stage 4 SIG_INSIDER 200 cts Call Diagonal), and test { } JSONL / { } Pretty copy buttons!', 'warn');
   renderChart(); renderGexChart(); processAndRenderPositions();
 }

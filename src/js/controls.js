@@ -19,10 +19,9 @@ function openRiskSettingsModal() {
   document.getElementById('cfgBaseRiskPct').value = String(v2Settings.baseRiskPct);
   document.getElementById('cfgMaxExpiryPct').value = String(v2Settings.maxExpiryCapPct);
   document.getElementById('cfgMaxOpenPct').value = String(v2Settings.maxOpenCapPct);
-  document.getElementById('cfgTier3MinCts').value = String(v2Settings.megaWhaleMinContracts || v2Settings.tier3MinContracts || 200);
-  if (document.getElementById('cfgInsiderMinCts')) document.getElementById('cfgInsiderMinCts').value = String(v2Settings.insiderMinContracts || 150);
-  if (document.getElementById('cfgInsiderMaxDte')) document.getElementById('cfgInsiderMaxDte').value = String(v2Settings.insiderMaxFrontDte || 15);
-  if (document.getElementById('cfgInsiderMinRr')) document.getElementById('cfgInsiderMinRr').value = String(v2Settings.insiderMinPlateauRr || 6.0);
+  document.getElementById('cfgTier3MinCts').value = String(v2Settings.tier3MinContracts);
+  const insEl = document.getElementById('cfgInsiderMinCts');
+  if (insEl) insEl.value = String(v2Settings.insiderMinContracts || 150);
   document.getElementById('cfgVanillaStyle').value = v2Settings.dhVanillaStyle || 'AUTO';
   document.getElementById('cfgPerpModel').value = v2Settings.perpPayoffModel || 'linear';
   document.getElementById('cfgUseVanillaDh').checked = Boolean(v2Settings.useVanillaForDhCopy);
@@ -49,10 +48,9 @@ async function pullCloudSettingsNow() {
       document.getElementById('cfgBaseRiskPct').value = String((json.settings.baseRiskPct || 0.0175) * 100);
       document.getElementById('cfgMaxExpiryPct').value = String((json.settings.maxExpiryCapPct || json.settings.maxExpiryPct || 0.06) * 100);
       document.getElementById('cfgMaxOpenPct').value = String((json.settings.maxOpenCapPct || json.settings.maxOpenPct || 0.22) * 100);
-      document.getElementById('cfgTier3MinCts').value = String(json.settings.megaWhaleMinContracts || json.settings.tier3MinContracts || 200);
-      if (document.getElementById('cfgInsiderMinCts') && json.settings.insiderMinContracts) document.getElementById('cfgInsiderMinCts').value = String(json.settings.insiderMinContracts);
-      if (document.getElementById('cfgInsiderMaxDte') && json.settings.insiderMaxFrontDte) document.getElementById('cfgInsiderMaxDte').value = String(json.settings.insiderMaxFrontDte);
-      if (document.getElementById('cfgInsiderMinRr') && json.settings.insiderMinPlateauRr) document.getElementById('cfgInsiderMinRr').value = String(json.settings.insiderMinPlateauRr);
+      document.getElementById('cfgTier3MinCts').value = String(json.settings.tier3MinContracts || 200);
+      const insEl = document.getElementById('cfgInsiderMinCts');
+      if (insEl && json.settings.insiderMinContracts != null) insEl.value = String(json.settings.insiderMinContracts);
       if (json.settings.useVanillaForDhCopy != null) document.getElementById('cfgUseVanillaDh').checked = Boolean(json.settings.useVanillaForDhCopy);
       if (json.settings.dhVanillaStyle) document.getElementById('cfgVanillaStyle').value = json.settings.dhVanillaStyle;
     }
@@ -65,11 +63,9 @@ async function saveRiskSettingsAndSync() {
   v2Settings.baseRiskPct = Number(document.getElementById('cfgBaseRiskPct').value) || 1.75;
   v2Settings.maxExpiryCapPct = Number(document.getElementById('cfgMaxExpiryPct').value) || 6.0;
   v2Settings.maxOpenCapPct = Number(document.getElementById('cfgMaxOpenPct').value) || 22.0;
-  v2Settings.megaWhaleMinContracts = Number(document.getElementById('cfgTier3MinCts').value) || 200;
-  v2Settings.tier3MinContracts = v2Settings.megaWhaleMinContracts;
-  v2Settings.insiderMinContracts = Number(document.getElementById('cfgInsiderMinCts')?.value) || 150;
-  v2Settings.insiderMaxFrontDte = Number(document.getElementById('cfgInsiderMaxDte')?.value) || 15;
-  v2Settings.insiderMinPlateauRr = Number(document.getElementById('cfgInsiderMinRr')?.value) || 6.0;
+  v2Settings.tier3MinContracts = Number(document.getElementById('cfgTier3MinCts').value) || 200;
+  const insEl = document.getElementById('cfgInsiderMinCts');
+  if (insEl) v2Settings.insiderMinContracts = Number(insEl.value) || 150;
   v2Settings.dhVanillaStyle = document.getElementById('cfgVanillaStyle').value || 'AUTO';
   v2Settings.perpPayoffModel = document.getElementById('cfgPerpModel').value || 'linear';
   v2Settings.useVanillaForDhCopy = Boolean(document.getElementById('cfgUseVanillaDh').checked);
@@ -100,10 +96,8 @@ async function saveRiskSettingsAndSync() {
           baseRiskPct: v2Settings.baseRiskPct / 100.0,
           maxExpiryCapPct: v2Settings.maxExpiryCapPct / 100.0,
           maxOpenCapPct: v2Settings.maxOpenCapPct / 100.0,
-          megaWhaleMinContracts: v2Settings.megaWhaleMinContracts,
+          tier3MinContracts: v2Settings.tier3MinContracts,
           insiderMinContracts: v2Settings.insiderMinContracts,
-          insiderMaxFrontDte: v2Settings.insiderMaxFrontDte,
-          insiderMinPlateauRr: v2Settings.insiderMinPlateauRr,
           useVanillaForDhCopy: v2Settings.useVanillaForDhCopy,
           dhVanillaStyle: v2Settings.dhVanillaStyle
         })
@@ -113,7 +107,7 @@ async function saveRiskSettingsAndSync() {
     } catch (e) { st.textContent = 'Saved locally (Cloud push error: ' + e.message + ')'; }
   } else closeRiskSettingsModal();
 
-  parsedStrategies.forEach(s => { s.perpModel = v2Settings.perpPayoffModel; });
+  parsedStrategies.forEach(s => { if (!s.hasHedge) s.perpModel = v2Settings.perpPayoffModel; });
   applyChainBookToStrategies();
   updatePulseAndKpis();
   renderCurrentView();
@@ -261,7 +255,7 @@ function downloadDatasetAsJsonl() {
 function exportStrategiesCSV() {
   const list = getFilteredStrategies();
   if (!list.length) { showBanner('No filtered strategies to export.', 'warn'); return; }
-  const header = ['RFQ_ID', 'ComboID', 'Direction', 'AmountCts', 'Clips', 'WhaleStrategy', 'SIG_INSIDER', 'PlateauRR', 'Tier1_Sleeve', 'SizeBucket', 'Session', 'BurstType', 'MegaWhale', 'EntrySpotUSD', 'BeMovePct', 'CheckedMaxRiskUSD', 'SetupRR', 'WhaleMTM_USD', 'MyActionMTM_USD', 'Legs_USD_AskBid'];
+  const header = ['RFQ_ID', 'ComboID', 'Direction', 'AmountCts', 'Clips', 'WhaleStrategy', 'Tier1_Sleeve', 'SigInsider', 'EffectiveRR', 'PlateauRR', 'SetupRR', 'AvgLegIV_Pct', 'NetPoP_Pct', 'EntrySpotUSD', 'BeMovePct', 'CheckedMaxRiskUSD', 'MaxPeakProfitUSD', 'WhaleMTM_USD', 'WhaleMTM_Pct', 'MyActionMTM_USD', 'MyActionMTM_Pct', 'Legs_USD_AskBid'];
   const esc = v => {
     if (v == null) return '';
     const s = String(v);
@@ -271,22 +265,26 @@ function exportStrategiesCSV() {
     const legsTxt = getCheckedLegs(s).map(l => l.side.toUpperCase() + ' ' + formatNumber(l.size, 2) + 'x ' + l.instrument + ' Entry=' + fmtUsd(l.entryPriceUsd, 0) + ' Now(' + (l.quoteSideUsed || '-') + ')=' + fmtUsd(l.currentPriceUsd, 0)).join(' ; ');
     return [
       s.id, s.comboId, s.rfqDirection, s.amount, s.campaignClips, s.strategyName,
-      s.isInsider ? 'YES' : 'NO',
+      s.sleeveFull || 'WATCH', s.isInsider ? 'YES' : 'NO',
+      s.effectiveRr != null ? s.effectiveRr.toFixed(3) : '',
       s.plateauRr != null ? s.plateauRr.toFixed(2) : '',
-      s.sleeveFull || 'WATCH', s.sizeBucket, s.sessionTag, s.burstType,
-      s.isTier3Mega ? 'YES' : 'NO',
+      s.actionRr === Infinity ? 'INF' : (s.actionRr != null ? s.actionRr.toFixed(3) : ''),
+      s.avgLegIv != null ? s.avgLegIv.toFixed(1) : '',
+      s.netPopPct != null ? s.netPopPct.toFixed(1) : '',
       s.btcPriceAtEntry != null ? s.btcPriceAtEntry.toFixed(2) : '',
       s.beMovePct != null ? s.beMovePct.toFixed(2) : '',
       s.actionMaxRiskUsd != null ? s.actionMaxRiskUsd.toFixed(2) : '',
-      s.actionRr === Infinity ? 'INF' : (s.actionRr != null ? s.actionRr.toFixed(3) : ''),
+      s.maxPeakProfitUsd != null ? s.maxPeakProfitUsd.toFixed(2) : '',
       s.whaleMtmPnlUsd != null ? s.whaleMtmPnlUsd.toFixed(2) : '',
+      s.whaleMtmPnlPct != null ? s.whaleMtmPnlPct.toFixed(2) : '',
       s.actionPnlUsd != null ? s.actionPnlUsd.toFixed(2) : '',
+      s.actionPnlPct != null ? s.actionPnlPct.toFixed(2) : '',
       legsTxt
     ].map(esc).join(',');
   });
   const blob = new Blob([[header.join(',')].concat(rows).join('\n')], { type: 'text/csv;charset=utf-8;' });
   const link = document.createElement('a');
   link.href = URL.createObjectURL(blob);
-  link.setAttribute('download', 'deribit_v3_ideas_' + selectedAsset + '_' + new Date().toISOString().slice(0, 10) + '.csv');
+  link.setAttribute('download', 'deribit_v4_1_ideas_' + selectedAsset + '_' + new Date().toISOString().slice(0, 10) + '.csv');
   document.body.appendChild(link); link.click(); document.body.removeChild(link);
 }

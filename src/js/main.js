@@ -1,7 +1,7 @@
 // Global listeners & Terminal V3 bootstrap
 
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) { unseenSignalCount = 0; document.title = 'Deribit Block RFQ Quant Terminal V4'; }
+  if (!document.hidden) { unseenSignalCount = 0; document.title = 'Deribit Block RFQ Quant Terminal V4.1'; }
 });
 
 document.addEventListener('keydown', e => {

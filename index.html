@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Deribit Block RFQ Quant Terminal V4 (SIG_INSIDER + Plateau RR + Synthetic DH)</title>
+  <title>Deribit Block RFQ Quant Terminal V4.1 (Calendar RR + SIG_INSIDER + BE ±10k)</title>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <link rel="stylesheet" href="src/css/base.css">
   <link rel="stylesheet" href="src/css/layout.css">
@@ -49,10 +49,10 @@
     <!-- SCREEN A: DATA INGESTION & LIVE CONNECTION -->
     <section id="uploadScreen" class="setup-wrap">
       <div class="setup-hero">
-        <h1>Deribit Block RFQ Quant Terminal V4</h1>
-        <p>4-Tier Whale Intelligence + Synthetic Delta-Hedge Engine. Features Per-Leg Payoff Checkboxes, Strict
-          Whale-Side Ask/Bid USD Pricing (Zero Mark Fallback), Futures/Perp Payoff Integration (Linear &amp; Inverse),
-          Green/Red Zero-Crossing Payoff Curves, and Retail Vanilla Twin Builder.</p>
+        <h1>Deribit Block RFQ Quant Terminal V4.1</h1>
+        <p>Bybit-Style Calendar Front-Expiry Tent &amp; Exact RR + Stage 4 <code>SIG_INSIDER</code> Plateau Engine.
+          Features Smart BE ±$10k Payoff Framing, Breakeven &amp; Peak Canvas Markers, Per-Leg IV% Skew, PnL% Sorting,
+          Dual JSONL / Pretty Copy, and Strict Whale-Side Ask/Bid USD Pricing.</p>
       </div>
       <div class="setup-grid">
         <div class="panel-card">
@@ -111,8 +111,8 @@
 
         <div class="panel-card">
           <h2><span>3. Cloud Run Bridge (2-Way Sync)</span><span class="badge badge-purple">function.go v4</span></h2>
-          <p>Connect your Cloud Function <code>?mode=dashboard</code> &amp; <code>?mode=settings</code> endpoints to
-            sync OI snapshots, Tier 3/4 thresholds, and caps.</p>
+          <p>Connect your Telegram Cloud Function V4 <code>?mode=dashboard</code> &amp; <code>?mode=settings</code>
+            endpoints to sync market regime, <code>SIG_INSIDER</code> thresholds, and risk caps.</p>
           <div class="form-row">
             <label for="bridgeUrlInput">Cloud Run Endpoint URL</label>
             <input id="bridgeUrlInput" type="text" placeholder="https://your-service.run.app">
@@ -133,7 +133,7 @@
     <section id="dashboardScreen" class="hidden">
       <div class="dash-header">
         <div class="dash-title-wrap">
-          <h1><span id="dashTitleAsset">BTC</span> Quant Terminal V4</h1>
+          <h1><span id="dashTitleAsset">BTC</span> Quant Terminal V4.1</h1>
           <span id="modeBadge" class="badge badge-pos">LIVE DERIBIT</span>
           <span id="campaignSummaryBadge" class="badge badge-purple hidden">0 Split-Clip Ideas</span>
           <span id="cloudSyncBadge" class="badge badge-neutral">Standalone Mode</span>
@@ -153,8 +153,7 @@
             title="Toggle default action for Delta-Hedged Copy signals between Retail Vanilla Strangle/Straddle vs Synthetic Perp Hedge">Retail
             Vanilla DH: ON</button>
           <button class="btn btn-xs" type="button" onclick="openRiskSettingsModal()">⚙ Tier &amp; Risk Settings</button>
-          <button id="syncChainBtn" class="btn btn-emerald" type="button" onclick="syncEntireOptionChain(true)">⚡ Sync
-            Ask/Bid &amp; Futures</button>
+          <button id="syncChainBtn" class="btn btn-emerald" type="button" onclick="syncEntireOptionChain(true)">⚡ Sync Live Ask/Bid &amp; IV</button>
           <select id="autoSyncSelect" onchange="setAutoSyncInterval(this.value)">
             <option value="0">Auto-Sync: Off</option>
             <option value="15000">Auto-Sync: 15s</option>
@@ -176,10 +175,10 @@
           <div id="kpiTotalContracts" class="kpi-sub">0 raw clips · 0 DH synthetic</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">🎯 Core &amp; Insider Radar <button class="help-tip" type="button"
+          <div class="kpi-label">🎯 Signals &amp; Insider Radar <button class="help-tip" type="button"
               onclick="openHelpModal('tiers')">?</button></div>
-          <div id="kpiCopySignals" class="kpi-val pnl-pos">0 T1 · 0 Insider</div>
-          <div id="kpiCheaperCount" class="kpi-sub">0 Mega · 0 DH · 0 Better Px</div>
+          <div id="kpiCopySignals" class="kpi-val pnl-pos">0 T1 Signals</div>
+          <div id="kpiCheaperCount" class="kpi-sub">0 Insider · 0 T3 Mega · 0 Better Px</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">📈 Market Regime &amp; 7d RV <button class="help-tip" type="button"
@@ -232,9 +231,9 @@
       <!-- Sub-filter Bar for Signals Tab -->
       <div id="sleeveSubFilterBar" class="sub-filter-bar hidden">
         <span style="font-size:11.5px;color:var(--muted);font-weight:600;margin-right:4px">Tier 1 Sleeve:</span>
-        <span class="toggle-pill active" data-sleeve="ALL" onclick="setSleeveSubFilter('ALL')">All 5 Sleeves</span>
+        <span class="toggle-pill active" data-sleeve="ALL" onclick="setSleeveSubFilter('ALL')">All Sleeves</span>
         <span class="toggle-pill" data-sleeve="COPY" onclick="setSleeveSubFilter('COPY')">🟢 Copy Only
-          (S1A/S1B/S5)</span>
+          (S1A/S1B/S5/Insider)</span>
         <span class="toggle-pill" data-sleeve="FADE" onclick="setSleeveSubFilter('FADE')">🔄 Fade Only (S2/S3)</span>
         <span class="toggle-pill" data-sleeve="S1A" onclick="setSleeveSubFilter('S1A')">S1A Strangle Low-RV
           (1.25x)</span>
@@ -246,6 +245,8 @@
           (0.85x)</span>
         <span class="toggle-pill" data-sleeve="S5" onclick="setSleeveSubFilter('S5')">S5 Copy Synth Straddle DH
           (0.75x)</span>
+        <span class="toggle-pill" data-sleeve="INSIDER" onclick="setSleeveSubFilter('INSIDER')">🕵️ SIG_INSIDER Convex
+          (1.15x)</span>
       </div>
 
       <!-- Dual Visual Analytics Panel -->
@@ -352,15 +353,22 @@
               <option value="rfqDirCode:1">JSONL direction (BUY→SELL)</option>
               <option value="comboIdSort:1">JSONL combo_id (A→Z)</option>
             </optgroup>
-            <optgroup label="Quant V4 Plateau RR, Risk &amp; PnL">
-              <option value="plateauRr:-1">Plateau Convex RR (High→Low)</option>
+            <optgroup label="Quant V4.1 RR, PnL (%) &amp; Edge">
+              <option value="effectiveRr:-1">Unified Effective RR — Spread + Calendar + Plateau (High→Low)</option>
+              <option value="plateauRr:-1">Stage 4 Plateau RR — Convex Multi-Leg (High→Low)</option>
+              <option value="actionRr:-1">Capped Setup / Calendar RR (High→Low)</option>
+              <option value="actionPnlPct:-1">My Action MTM PnL % (High→Low)</option>
+              <option value="whaleMtmPnlPct:-1">Whale Side MTM PnL % (High→Low)</option>
+              <option value="actionPnlUsd:-1">My Action MTM PnL USD (High→Low)</option>
+              <option value="whaleMtmPnlUsd:-1">Whale Side MTM PnL USD (High→Low)</option>
+              <option value="entryDiscountPct:-1">Live Entry Discount % — Cheaper Than Whale First</option>
+              <option value="maxPeakProfitUsd:-1">Max Tent / Peak Profit USD (High→Low)</option>
+              <option value="avgLegIv:1">Avg Implied Vol % — Cheap Vol First (Low→High)</option>
+              <option value="netPopPct:-1">Net Probability of Profit % (High→Low)</option>
               <option value="actionMaxRiskUsd:-1">Max Risk USD (High→Low)</option>
               <option value="whaleNetEntryUsd:-1">Net Entry USD Notional (High→Low)</option>
               <option value="beMovePct:1">Tightest Breakeven % (Low→High)</option>
               <option value="entryDte:1">Shortest Entry DTE (Low→High)</option>
-              <option value="actionRr:-1">Setup RR (High→Low)</option>
-              <option value="whaleMtmPnlUsd:-1">Whale Side MTM PnL USD</option>
-              <option value="actionPnlUsd:-1">My Action MTM PnL USD</option>
             </optgroup>
           </select>
           <button id="sortDirBtn" class="btn btn-xs" type="button" onclick="flipSortDirection()"
@@ -405,8 +413,8 @@
   <!-- TIER, CLOUD & RISK GUARDRAIL SETTINGS MODAL -->
   <div id="riskSettingsModal" class="modal-backdrop hidden" onclick="if(event.target===this)closeRiskSettingsModal()">
     <div class="modal-card">
-      <h3>⚙ V3 4-Tier Thresholds, Retail Vanilla Toggle &amp; Cloud Sync</h3>
-      <p style="color:var(--muted);font-size:12px;margin:0 0 12px">Matches <code>function.go</code> v3 Firestore
+      <h3>⚙ V4.1 Thresholds, SIG_INSIDER Gate &amp; Cloud Sync</h3>
+      <p style="color:var(--muted);font-size:12px;margin:0 0 12px">Matches <code>function.go</code> V4 Firestore
         <code>config/trading_settings</code>.
       </p>
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
@@ -420,7 +428,7 @@
             type="number" min="5" max="100" step="1" value="22.0"></div>
         <div class="form-row"><label for="cfgTier3MinCts">Mega Whale Min Contracts</label><input
             id="cfgTier3MinCts" type="number" min="10" step="10" value="200"></div>
-        <div class="form-row"><label for="cfgInsiderMinCts">SIG_INSIDER Min Contracts</label><input
+        <div class="form-row"><label for="cfgInsiderMinCts">SIG_INSIDER Min Contracts (DTE &le;15d)</label><input
             id="cfgInsiderMinCts" type="number" min="25" step="25" value="150"></div>
         <div class="form-row"><label for="cfgInsiderMaxDte">SIG_INSIDER Max Front DTE (d)</label><input
             id="cfgInsiderMaxDte" type="number" min="1" max="45" step="1" value="15"></div>

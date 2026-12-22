@@ -96,7 +96,7 @@ async function syncEntireOptionChain(manualNotify = false) {
   } catch (err) {
     if (manualNotify) showBanner('Live Deribit book sync warning: ' + err.message, 'warn');
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '⚡ Sync Ask/Bid & Futures'; }
+    if (btn) { btn.disabled = false; btn.textContent = '⚡ Sync Live Ask/Bid & IV'; }
   }
 }
 
@@ -118,7 +118,6 @@ function applyChainBookToStrategies() {
       const whaleSign = leg.side === 'buy' ? 1 : -1;
       const userSign = whaleSign * pol;
 
-      // Settled historical option or hedged leg at expiry delivery price
       if (leg.isExpired && leg.dateKey && chainBook.deliveryPrices[leg.dateKey] > 0) {
         const expSpot = chainBook.deliveryPrices[leg.dateKey];
         if (leg.isFuture) {
@@ -150,7 +149,6 @@ function applyChainBookToStrategies() {
       leg.deltaOi = baseOi != null ? (book.openInterest - baseOi) : 0;
       if (book.markIv) { leg.markIv = book.markIv; ivSum += book.markIv; ivCnt++; }
 
-      // USER REQUIREMENT: Whale Side Ask for Long (BUY), Bid for Short (SELL) — NO MARK FALLBACK!
       if (leg.isFuture) {
         const whaleQuoteUsd = whaleSign > 0 ? book.askPrice : book.bidPrice;
         leg.quoteSideUsed = whaleSign > 0 ? 'Ask' : 'Bid';
@@ -194,8 +192,8 @@ function applyChainBookToStrategies() {
     });
 
     if (ivCnt > 0) {
-      strategy.liveAvgIv = Math.round(ivSum / ivCnt);
-      if (!strategy.payoffIv) strategy.payoffIv = strategy.liveAvgIv;
+      strategy.liveAvgIv = Math.round((ivSum / ivCnt) * 10) / 10;
+      if (!strategy.payoffIv) strategy.payoffIv = Math.round(strategy.liveAvgIv);
     }
     if (strategy.hasHedge) strategy.retailTwin = buildRetailVanillaTwin(strategy);
 
@@ -204,11 +202,21 @@ function applyChainBookToStrategies() {
     const copyM = computeExactUsdMetrics(strategy.legs, null, 1, 0, strategy.btcPriceAtEntry, perpModel);
     const fadeM = computeExactUsdMetrics(strategy.legs, null, -1, 0, strategy.btcPriceAtEntry, perpModel);
     const slv = evaluateStage3V3SleeveAndTiers(strategy.strategyName, strategy.baseOptStrategy, strategy.entryDte, copyM, fadeM, strategy.amount, strategy.campaignClips, strategy.sessionTag, strategy.hasHedge, regAtEntry, strategy.retailTwin);
+    const insiderInfo = evaluateSigInsider(strategy.strategyName, strategy.legs, strategy.entryDte, strategy.amount, strategy.hasHedge, strategy.btcPriceAtEntry, strategy.timestamp);
 
     Object.assign(strategy, {
-      isSignal: slv.isSignal, sleeve: slv.sleeve, sleeveFull: slv.sleeveFull, mode: slv.mode,
-      polaritySign: slv.polaritySign, convictionWeight: slv.weight, actionStructure: slv.actionStructure,
-      sleeveExpectedR: slv.expectedNetR, sleeveOosWinPct: slv.oosWinPct, sleeveReason: slv.reason,
+      isInsider: insiderInfo.isInsider,
+      retailSpreadText: insiderInfo.retailSpreadText,
+      isSignal: slv.isSignal || insiderInfo.isInsider,
+      sleeve: slv.isSignal ? slv.sleeve : (insiderInfo.isInsider ? 'INSIDER' : null),
+      sleeveFull: slv.isSignal ? slv.sleeveFull : (insiderInfo.isInsider ? 'R6_SIG_INSIDER_Convex' : null),
+      mode: slv.mode,
+      polaritySign: slv.polaritySign,
+      convictionWeight: slv.isSignal ? slv.weight : (insiderInfo.isInsider ? (v2Settings.weights.INSIDER || 1.15) : 1.0),
+      actionStructure: slv.isSignal ? slv.actionStructure : (insiderInfo.isInsider ? insiderInfo.retailSpreadText : slv.actionStructure),
+      sleeveExpectedR: slv.isSignal ? slv.expectedNetR : (insiderInfo.isInsider ? 4.81 : slv.expectedNetR),
+      sleeveOosWinPct: slv.isSignal ? slv.oosWinPct : (insiderInfo.isInsider ? 83.3 : slv.oosWinPct),
+      sleeveReason: slv.isSignal ? slv.reason : (insiderInfo.isInsider ? insiderInfo.reason : slv.reason),
       sizeBucket: slv.sizeBucket, t2SizeHint: slv.t2SizeHint, t2SizeCls: slv.t2SizeCls,
       t2SessTxt: slv.t2SessTxt, t2SessCls: slv.t2SessCls,
       burstType: slv.burstType, t2BurstTxt: slv.t2BurstTxt, t2BurstCls: slv.t2BurstCls,
@@ -217,41 +225,45 @@ function applyChainBookToStrategies() {
 
     const checkedLegs = getCheckedLegs(strategy);
     const activeMetrics = computeExactUsdMetrics(checkedLegs, null, strategy.polaritySign, 0, strategy.btcPriceAtEntry, perpModel);
+    const plateauM = computePlateauConvexMetrics(checkedLegs, strategy.btcPriceAtEntry, strategy.timestamp, strategy.polaritySign);
     strategy.actionMaxRiskUsd = activeMetrics.maxRiskUsd;
     strategy.actionMaxRewardUsd = activeMetrics.maxRewardUsd;
     strategy.actionRr = activeMetrics.rr;
     strategy.actionHasCappedRr = activeMetrics.hasCappedRr;
+    strategy.isFrontExpiryMetric = Boolean(activeMetrics.isFrontExpiryMetric);
     strategy.breakevens = activeMetrics.breakevens;
     strategy.beMovePct = activeMetrics.beMovePct;
+    strategy.plateauRr = plateauM.plateauRr;
+    strategy.plateauUsd = plateauM.plateauUsd;
+    strategy.peakProfitUsd = plateauM.peakProfitUsd;
+    strategy.peakSpot = activeMetrics.peakSpot || plateauM.peakSpot;
+    strategy.effectiveRr = (activeMetrics.hasCappedRr && Number.isFinite(activeMetrics.rr))
+      ? activeMetrics.rr
+      : (plateauM.plateauRr != null ? plateauM.plateauRr : null);
+    strategy.maxPeakProfitUsd = (Number.isFinite(activeMetrics.maxRewardUsd) && activeMetrics.maxRewardUsd > 0)
+      ? activeMetrics.maxRewardUsd
+      : (plateauM.peakProfitUsd != null ? plateauM.peakProfitUsd : null);
+
+    strategy.avgLegIv = strategy.liveAvgIv || strategy.entryAvgIv || null;
+    const refSpotForPop = liveSpot || strategy.btcPriceAtEntry || 65000;
+    const popStats = computeTerminalExpectation(strategy, refSpotForPop, strategy.avgLegIv || DEFAULT_PAYOFF_IV, strategy.polaritySign, checkedLegs);
+    strategy.netPopPct = popStats.popPct;
 
     strategy.pricedLegCount = pricedCount;
     const pricedChecked = checkedLegs.filter(l => l.pnlUsd != null);
     strategy.whaleMtmPnlUsd = pricedChecked.length > 0 ? pricedChecked.reduce((s, l) => s + (l.pnlUsd || 0), 0) : null;
     strategy.actionPnlUsd = pricedChecked.length > 0 ? pricedChecked.reduce((s, l) => s + (l.actionPnlUsd || 0), 0) : null;
-    strategy.actionPnlPct = (strategy.actionPnlUsd != null && strategy.actionMaxRiskUsd && strategy.actionMaxRiskUsd > 0) ? (strategy.actionPnlUsd / strategy.actionMaxRiskUsd) * 100.0 : null;
 
-    // Tier 4 (+dOI New Open) evaluation on Option legs
-    const optLegs = strategy.legs.filter(l => !l.isFuture);
-    const legsWithOi = optLegs.filter(l => l.openInterest != null && l.deltaOi != null);
-    const oiRatioReq = v2Settings.tier4OiRatio ?? 0.50;
-    if (legsWithOi.length === optLegs.length && legsWithOi.length > 0) {
-      const netDeltaOi = legsWithOi.reduce((s, l) => s + l.deltaOi, 0);
-      const totVol = legsWithOi.reduce((s, l) => s + l.size, 0);
-      const anyClosed = legsWithOi.some(l => l.deltaOi <= -0.5 * l.size);
-      strategy.netDeltaOi = netDeltaOi;
-      if (netDeltaOi > 0 && netDeltaOi >= Math.max(0.1, oiRatioReq * totVol) && !anyClosed) {
-        strategy.oiStatus = 'up';
-        strategy.isTier4NewOpen = true;
-      } else if (anyClosed && legsWithOi.some(l => l.deltaOi > 0)) {
-        strategy.oiStatus = 'mixed'; strategy.isTier4NewOpen = false;
-      } else if (anyClosed || netDeltaOi < 0) {
-        strategy.oiStatus = 'down'; strategy.isTier4NewOpen = false;
-      } else {
-        strategy.oiStatus = 'flat'; strategy.isTier4NewOpen = false;
-      }
-    } else {
-      strategy.netDeltaOi = null; strategy.oiStatus = 'pending'; strategy.isTier4NewOpen = false;
-    }
+    const minDenomFloor = Math.max(100, (strategy.amount || 1) * (selectedAsset === 'ETH' ? 5 : 25));
+    const safeWhaleBasis = strategy.copyMaxRiskUsd > 0
+      ? strategy.copyMaxRiskUsd
+      : Math.max(Math.abs(strategy.plateauUsd || 0), strategy.whaleNetEntryUsd || 0, minDenomFloor);
+    const safeActionBasis = strategy.actionMaxRiskUsd > 0
+      ? strategy.actionMaxRiskUsd
+      : Math.max(Math.abs(strategy.plateauUsd || 0), strategy.whaleNetEntryUsd || 0, minDenomFloor);
+
+    strategy.whaleMtmPnlPct = (strategy.whaleMtmPnlUsd != null && safeWhaleBasis > 0) ? (strategy.whaleMtmPnlUsd / safeWhaleBasis) * 100.0 : null;
+    strategy.actionPnlPct = (strategy.actionPnlUsd != null && safeActionBasis > 0) ? (strategy.actionPnlUsd / safeActionBasis) * 100.0 : null;
 
     if (liveEntryComplete && liveActionPricesUsd.length === strategy.legs.length) {
       const liveM = computeExactUsdMetrics(strategy.legs, liveActionPricesUsd, strategy.polaritySign, 0, liveSpot, perpModel);
@@ -263,11 +275,11 @@ function applyChainBookToStrategies() {
       } else if (!strategy.actionHasCappedRr && strategy.actionMaxRiskUsd > 0 && liveM.maxRiskUsd > 0) {
         strategy.rrSlipPct = ((liveM.maxRiskUsd - strategy.actionMaxRiskUsd) / strategy.actionMaxRiskUsd) * 100.0;
       }
+      strategy.entryDiscountPct = strategy.rrSlipPct != null ? -strategy.rrSlipPct : null;
     } else {
-      strategy.liveActionRr = null; strategy.rrSlipPct = null;
+      strategy.liveActionRr = null; strategy.rrSlipPct = null; strategy.entryDiscountPct = null;
     }
   });
-  enrichParsedStrategiesV4();
 }
 
 function isCheaperThanWhale(s) {

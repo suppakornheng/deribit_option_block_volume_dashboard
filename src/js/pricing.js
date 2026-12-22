@@ -161,7 +161,9 @@ function computeExactUsdMetrics(legs, customPricesUsd = null, polaritySign = 1, 
   if (!legs || legs.length === 0) return empty;
   const optLegs = legs.filter(l => !l.isFuture);
   const expiries = new Set(optLegs.map(l => l.expiry));
-  if (expiries.size > 1) return empty;
+  if (expiries.size > 1) {
+    return computeCalendarFrontExpiryMetrics(legs, customPricesUsd, polaritySign, feeDragUsd, entrySpotOverride, perpModel);
+  }
 
   const pricesUsd = customPricesUsd || legs.map(l => l.entryPriceUsd);
   if (pricesUsd.some(p => p == null || !Number.isFinite(p))) return empty;
@@ -169,7 +171,6 @@ function computeExactUsdMetrics(legs, customPricesUsd = null, polaritySign = 1, 
   const entrySpot = entrySpotOverride || legs.find(l => l.entryIndexPrice > 0)?.entryIndexPrice || chainBook.btcSpot || optLegs[0]?.strike || 65000;
   const strikes = optLegs.map(l => Number(l.strike)).filter(Number.isFinite);
   const futEntries = legs.filter(l => l.isFuture).map((_, idx) => pricesUsd[idx]).filter(Number.isFinite);
-  // Note: both Linear USD and Deribit Inverse Perp USD PnL = Notional*(S/Entry - 1) are linear in S!
   const pts = [...new Set([0.01, ...strikes, ...futEntries, entrySpot])].filter(v => v >= 0).sort((a, b) => a - b);
 
   const evalTotalAt = s => legs.reduce((sum, leg, i) => {
@@ -194,7 +195,6 @@ function computeExactUsdMetrics(legs, customPricesUsd = null, polaritySign = 1, 
     return leg.type === 'Call' ? sum + effSign * leg.size : sum;
   }, 0);
 
-  // Also check S -> 0 downside bound: at S=0.01, pnlAt[0] captures finite downside (unless short inverse? No, at S->0, Notional*(S/Entry - 1) -> -Notional, finite!).
   const uncappedUpside = infSlope > 1e-7;
   const uncappedDownside = infSlope < -1e-7;
   const cappedRisk = !uncappedDownside;
@@ -569,5 +569,225 @@ function buildInsiderRetailSpreadPlan(strategy) {
     label: 'BUY ' + optType + ' Spread ' + fmtUsd(kLong, 0) + '/' + fmtUsd(kShort, 0) + ' (' + expiry + ')',
     expiry, unitCostUsd, minLotCostUsd: unitCostUsd * (asset === 'ETH' ? 1.0 : 0.1),
     metrics: m, legs: spreadLegs
+  };
+}
+
+
+// Solve per-leg Black-76 implied volatility (decimal, e.g. 0.52 = 52%) from entry or live USD price
+function solveLegImpliedVolDecimal(leg, refSpot, refTsMs = null, customCostUsd = null, preferLiveMarkIv = false) {
+  if (!leg || leg.isFuture) return 0.50;
+  if (preferLiveMarkIv && leg.markIv != null && leg.markIv > 1) {
+    return Math.min(3.50, Math.max(0.05, leg.markIv / 100.0));
+  }
+  const spot = Number(refSpot || leg.entryIndexPrice || chainBook.btcSpot || leg.strike || 65000);
+  const expMs = leg.expMs || parseExpiryToDate(leg.expiry).getTime();
+  const baseTs = refTsMs != null ? refTsMs : (leg.entryTsMs || Date.now());
+  const yrs = Math.max(1 / 365.25, (expMs - baseTs) / (365.25 * 86400000));
+  const targetUsd = customCostUsd != null
+    ? customCostUsd
+    : (leg.entryPriceUsd != null ? leg.entryPriceUsd : (leg.entryPrice || 0) * spot);
+  if (targetUsd > 0 && spot > 0 && leg.strike > 0) {
+    const solved = invertOptionImpliedVol(targetUsd, spot, leg.strike, yrs, leg.type);
+    if (Number.isFinite(solved) && solved >= 0.05 && solved <= 3.95) return solved;
+  }
+  if (leg.markIv != null && leg.markIv > 1) return Math.min(3.50, Math.max(0.05, leg.markIv / 100.0));
+  return (chainBook.atmIv || DEFAULT_PAYOFF_IV) / 100.0;
+}
+
+// Bybit-Style Multi-Expiry / Calendar Front-Expiry Curve & Exact RR Calculator
+function computeCalendarFrontExpiryMetrics(legs, customPricesUsd = null, polaritySign = 1, feeDragUsd = 0, entrySpotOverride = null, perpModel = 'linear') {
+  const empty = {
+    maxRiskUsd: null, maxRewardUsd: null, rr: null, hasCappedRr: false,
+    cappedRisk: false, uncappedUpside: false, breakevens: [], beMovePct: null,
+    isFrontExpiryMetric: true, peakSpot: null, frontExpMs: null, backExpMs: null
+  };
+  if (!legs || !legs.length) return empty;
+  const optLegs = legs.filter(l => !l.isFuture);
+  if (!optLegs.length) return empty;
+
+  const pricesUsd = customPricesUsd || legs.map(l => l.entryPriceUsd);
+  if (pricesUsd.some(p => p == null || !Number.isFinite(p))) return empty;
+
+  const entrySpot = entrySpotOverride || legs.find(l => l.entryIndexPrice > 0)?.entryIndexPrice || chainBook.btcSpot || optLegs[0]?.strike || 65000;
+  const expMsList = optLegs.map(l => l.expMs || parseExpiryToDate(l.expiry).getTime()).filter(t => t > 0);
+  if (!expMsList.length) return empty;
+  const frontExpMs = Math.min(...expMsList);
+  const backExpMs = Math.max(...expMsList);
+  const preferLiveIv = Boolean(customPricesUsd);
+
+  const legIvs = legs.map((leg, i) => leg.isFuture ? 0 : solveLegImpliedVolDecimal(leg, entrySpot, leg.entryTsMs || Date.now(), pricesUsd[i], preferLiveIv));
+
+  const evalAtFront = s => legs.reduce((sum, leg, i) => {
+    if (leg.isFuture) return sum + evaluateFutureLegPnlUsd(leg, s, polaritySign, perpModel, pricesUsd[i]);
+    const expMs = leg.expMs || parseExpiryToDate(leg.expiry).getTime();
+    const remYrs = Math.max(0, (expMs - frontExpMs) / (365.25 * 86400000));
+    const theoUsd = remYrs <= 1e-6
+      ? (leg.type === 'Call' ? Math.max(0, s - leg.strike) : Math.max(0, leg.strike - s))
+      : calculateOptionValue(s, leg.strike, leg.type, remYrs, legIvs[i]);
+    const effSign = (leg.side === 'buy' ? 1 : -1) * polaritySign;
+    return sum + effSign * (theoUsd - pricesUsd[i]) * leg.size;
+  }, 0) - feeDragUsd;
+
+  const infSlope = legs.reduce((sum, leg, i) => {
+    const effSign = (leg.side === 'buy' ? 1 : -1) * polaritySign;
+    if (leg.isFuture) {
+      if (perpModel === 'inverse') {
+        const eUsd = pricesUsd[i] || entrySpot;
+        const notional = leg.usdNotional || (leg.size * eUsd);
+        return sum + effSign * (notional / eUsd);
+      }
+      return sum + effSign * leg.size;
+    }
+    return leg.type === 'Call' ? sum + effSign * leg.size : sum;
+  }, 0);
+
+  const uncappedDownsideOnUpsideTail = infSlope < -1e-7;
+  const uncappedUpside = infSlope > 1e-7;
+  const cappedRisk = !uncappedDownsideOnUpsideTail;
+
+  const strikes = optLegs.map(l => Number(l.strike)).filter(v => v > 0);
+  const minK = Math.min(...strikes, entrySpot);
+  const maxK = Math.max(...strikes, entrySpot);
+  const probeMax = Math.max(maxK * 2.25, entrySpot * 2.1);
+  const gridSet = new Set([0.05, Math.max(1, minK * 0.25), Math.max(1, minK * 0.5), entrySpot, probeMax]);
+  strikes.forEach(k => { gridSet.add(k); if (k > 200) { gridSet.add(k - 100); gridSet.add(k + 100); } });
+  const steps = 220;
+  const loScan = Math.max(10, minK * 0.35), hiScan = Math.max(loScan + 1000, maxK * 1.85);
+  for (let i = 0; i <= steps; i++) gridSet.add(loScan + (hiScan - loScan) * (i / steps));
+  const pts = [...gridSet].filter(v => v > 0).sort((a, b) => a - b);
+  const pnlAt = pts.map(evalAtFront);
+
+  let minPnl = Infinity, maxPnl = -Infinity, peakSpot = entrySpot;
+  for (let i = 0; i < pts.length; i++) {
+    if (pnlAt[i] < minPnl) minPnl = pnlAt[i];
+    if (pnlAt[i] > maxPnl) { maxPnl = pnlAt[i]; peakSpot = pts[i]; }
+  }
+
+  const maxRiskUsd = cappedRisk ? (minPnl < 0 ? Math.abs(minPnl) : 0) : null;
+  const maxRewardUsd = !uncappedUpside ? (maxPnl > 0 ? maxPnl : 0) : Infinity;
+
+  let rr = null, hasCappedRr = false;
+  if (cappedRisk && maxRiskUsd != null && maxRiskUsd > 1e-6) {
+    if (uncappedUpside) { rr = Infinity; hasCappedRr = false; }
+    else if (maxRewardUsd > 0) { rr = maxRewardUsd / maxRiskUsd; hasCappedRr = true; }
+    else { rr = 0; hasCappedRr = true; }
+  }
+
+  const roots = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const y0 = pnlAt[i], y1 = pnlAt[i + 1];
+    if (Math.abs(y0) < 1e-5 && pts[i] > 10) roots.push(pts[i]);
+    else if (y0 * y1 < 0) {
+      const r = pts[i] - y0 * (pts[i + 1] - pts[i]) / (y1 - y0);
+      if (r > 10 && r < probeMax * 0.98) roots.push(r);
+    }
+  }
+  const uniqRoots = [];
+  roots.sort((a, b) => a - b).forEach(r => {
+    const rounded = Math.round(r);
+    if (!uniqRoots.length || Math.abs(rounded - uniqRoots[uniqRoots.length - 1]) >= (entrySpot > 5000 ? 80 : 5)) {
+      uniqRoots.push(rounded);
+    }
+  });
+
+  let beMovePct = null;
+  if (uniqRoots.length > 0 && entrySpot > 0) {
+    const distSum = uniqRoots.reduce((acc, r) => acc + (Math.abs(r - entrySpot) / entrySpot) * 100.0, 0);
+    beMovePct = distSum / uniqRoots.length;
+  }
+
+  return {
+    maxRiskUsd, maxRewardUsd, rr, hasCappedRr, cappedRisk, uncappedUpside,
+    breakevens: uniqRoots, beMovePct, isFrontExpiryMetric: true,
+    peakSpot: Math.round(peakSpot), frontExpMs, backExpMs
+  };
+}
+
+// Stage 4 Plateau Convexity Engine (captures uncapped ratio/financed Calendar & Diagonal setups like #60155 & #63220)
+function computePlateauConvexMetrics(legs, spot, evalTsMs = null, polaritySign = 1, customPricesUsd = null) {
+  const empty = {
+    plateauUsd: null, peakProfitUsd: null, peakSpot: null, plateauRr: null,
+    maxLossUsd: null, netCreditUsd: 0, isFinanced: false, frontDte: 0, backDte: 0,
+    breakevens: [], beMovePct: null
+  };
+  if (!legs || !legs.length || !spot || spot <= 0) return empty;
+  const optLegs = legs.filter(l => !l.isFuture);
+  if (optLegs.length < 2) return empty;
+
+  const nowMs = evalTsMs || Date.now();
+  const expList = optLegs.map(l => l.expMs || parseExpiryToDate(l.expiry).getTime()).filter(t => t > 0);
+  if (!expList.length) return empty;
+  const frontExpMs = Math.min(...expList), backExpMs = Math.max(...expList);
+  const frontDte = Math.max(0, (frontExpMs - nowMs) / 86400000);
+  const backDte = Math.max(0, (backExpMs - nowMs) / 86400000);
+
+  let netCashUsd = 0;
+  const legIvs = optLegs.map((l, idx) => {
+    const entryU = customPricesUsd && customPricesUsd[idx] != null
+      ? customPricesUsd[idx]
+      : (l.entryPriceUsd != null ? l.entryPriceUsd : (l.entryPrice || 0) * spot);
+    const effSign = (l.side === 'buy' ? 1 : -1) * polaritySign;
+    netCashUsd += -effSign * entryU * l.size;
+    return solveLegImpliedVolDecimal(l, spot, nowMs, entryU, Boolean(customPricesUsd));
+  });
+
+  const strikes = optLegs.map(l => l.strike).filter(k => k > 0);
+  const minK = Math.min(...strikes, spot), maxK = Math.max(...strikes, spot);
+  const lo = Math.max(100, minK * 0.50), hi = maxK * 1.65;
+  const nGrid = 180;
+  const sGrid = [], pnlCurve = [];
+  let peakProfit = -Infinity, peakSpot = spot, minCurve = Infinity;
+
+  for (let i = 0; i <= nGrid; i++) {
+    const s = lo + (hi - lo) * (i / nGrid);
+    let tot = 0;
+    for (let j = 0; j < optLegs.length; j++) {
+      const l = optLegs[j];
+      const entryU = customPricesUsd && customPricesUsd[j] != null
+        ? customPricesUsd[j]
+        : (l.entryPriceUsd != null ? l.entryPriceUsd : (l.entryPrice || 0) * spot);
+      const expMs = l.expMs || parseExpiryToDate(l.expiry).getTime();
+      const remYrs = Math.max(0, (expMs - frontExpMs) / (365.25 * 86400000));
+      const theo = remYrs <= 1e-6
+        ? (l.type === 'Call' ? Math.max(0, s - l.strike) : Math.max(0, l.strike - s))
+        : calculateOptionValue(s, l.strike, l.type, remYrs, legIvs[j]);
+      const effSign = (l.side === 'buy' ? 1 : -1) * polaritySign;
+      tot += effSign * (theo - entryU) * l.size;
+    }
+    sGrid.push(s);
+    pnlCurve.push(tot);
+    if (tot > peakProfit) { peakProfit = tot; peakSpot = s; }
+    if (tot < minCurve) minCurve = tot;
+  }
+
+  if (peakProfit <= 0) return empty;
+
+  const span = Math.max(1, maxK - minK);
+  const eps = Math.max(10, 0.008 * peakProfit);
+  const flatVals = [];
+  for (let i = 1; i < nGrid; i++) {
+    const dPnl = Math.abs(pnlCurve[i + 1] - pnlCurve[i - 1]);
+    const dS = sGrid[i + 1] - sGrid[i - 1];
+    if ((dPnl / dS) * span < eps * 2.5 && pnlCurve[i] < peakProfit * 0.55) {
+      flatVals.push(pnlCurve[i]);
+    }
+  }
+  flatVals.sort((a, b) => a - b);
+  const plateauUsd = flatVals.length >= 4 ? flatVals[Math.floor(flatVals.length / 2)] : minCurve;
+  const maxQty = Math.max(...optLegs.map(l => l.size), 1);
+  const denomFloor = maxQty * (spot > 5000 ? 15.0 : 1.5);
+
+  let plateauRr = null;
+  if (plateauUsd < -1.0) {
+    plateauRr = peakProfit / Math.max(Math.abs(plateauUsd), denomFloor);
+  } else if (netCashUsd >= 0) {
+    plateauRr = peakProfit / denomFloor;
+  }
+
+  return {
+    plateauUsd, peakProfitUsd: peakProfit, peakSpot: Math.round(peakSpot),
+    plateauRr, maxLossUsd: minCurve, netCreditUsd: netCashUsd,
+    isFinanced: netCashUsd >= -250 || (plateauUsd > -denomFloor * 2),
+    frontDte, backDte
   };
 }

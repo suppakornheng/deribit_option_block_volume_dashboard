@@ -156,3 +156,43 @@ a[href*="zPythonSafez"]:not([onclick]) {
   color: #f0c36d;
   border-bottom: 1px solid var(--border);
 }
+
+
+/* ==========================================================================
+   V4.1 SIG_INSIDER, Dual JSON Buttons & Payoff X-Range Controls
+   ========================================================================== */
+.strategy-card.is-insider-signal {
+  border-left: 3.5px solid #e2ad56;
+  box-shadow: inset 0 0 0 1px rgba(226, 173, 86, 0.30);
+}
+
+.action-translation-banner.insider-mode {
+  background: rgba(216, 155, 56, 0.12);
+  color: #f3c372;
+}
+
+.badge-insider {
+  background: rgba(216, 155, 56, 0.16);
+  color: #f3c372 !important;
+  border-color: rgba(226, 173, 86, 0.42);
+}
+
+.json-btn-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.json-btn-pair .btn {
+  justify-content: center;
+  padding: 4px 6px;
+  font-size: 11px;
+  font-family: var(--mono);
+}
+
+.xrange-custom-inp {
+  width: 74px !important;
+  padding: 3px 6px !important;
+  font-size: 11px !important;
+  font-family: var(--mono);
+}
