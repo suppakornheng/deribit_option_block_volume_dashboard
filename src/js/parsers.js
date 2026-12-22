@@ -291,6 +291,7 @@ function processAndRenderPositions() {
   if (Object.keys(chainBook.items).length > 0 || Object.keys(chainBook.deliveryPrices).length > 0) applyChainBookToStrategies();
   else syncEntireOptionChain(false);
 
+  enrichParsedStrategiesV4();
   updatePulseAndKpis();
   renderCurrentView();
 }

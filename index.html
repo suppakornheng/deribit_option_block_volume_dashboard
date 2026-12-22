@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Deribit Block RFQ Quant Terminal V3 (Synthetic DH + 4-Tier Engine)</title>
+  <title>Deribit Block RFQ Quant Terminal V4 (SIG_INSIDER + Plateau RR + Synthetic DH)</title>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <link rel="stylesheet" href="src/css/base.css">
   <link rel="stylesheet" href="src/css/layout.css">
@@ -49,7 +49,7 @@
     <!-- SCREEN A: DATA INGESTION & LIVE CONNECTION -->
     <section id="uploadScreen" class="setup-wrap">
       <div class="setup-hero">
-        <h1>Deribit Block RFQ Quant Terminal V3</h1>
+        <h1>Deribit Block RFQ Quant Terminal V4</h1>
         <p>4-Tier Whale Intelligence + Synthetic Delta-Hedge Engine. Features Per-Leg Payoff Checkboxes, Strict
           Whale-Side Ask/Bid USD Pricing (Zero Mark Fallback), Futures/Perp Payoff Integration (Linear &amp; Inverse),
           Green/Red Zero-Crossing Payoff Curves, and Retail Vanilla Twin Builder.</p>
@@ -110,7 +110,7 @@
         </div>
 
         <div class="panel-card">
-          <h2><span>3. Cloud Run Bridge (2-Way Sync)</span><span class="badge badge-purple">function.go v3</span></h2>
+          <h2><span>3. Cloud Run Bridge (2-Way Sync)</span><span class="badge badge-purple">function.go v4</span></h2>
           <p>Connect your Cloud Function <code>?mode=dashboard</code> &amp; <code>?mode=settings</code> endpoints to
             sync OI snapshots, Tier 3/4 thresholds, and caps.</p>
           <div class="form-row">
@@ -133,7 +133,7 @@
     <section id="dashboardScreen" class="hidden">
       <div class="dash-header">
         <div class="dash-title-wrap">
-          <h1><span id="dashTitleAsset">BTC</span> Quant Terminal V3</h1>
+          <h1><span id="dashTitleAsset">BTC</span> Quant Terminal V4</h1>
           <span id="modeBadge" class="badge badge-pos">LIVE DERIBIT</span>
           <span id="campaignSummaryBadge" class="badge badge-purple hidden">0 Split-Clip Ideas</span>
           <span id="cloudSyncBadge" class="badge badge-neutral">Standalone Mode</span>
@@ -154,7 +154,7 @@
             Vanilla DH: ON</button>
           <button class="btn btn-xs" type="button" onclick="openRiskSettingsModal()">⚙ Tier &amp; Risk Settings</button>
           <button id="syncChainBtn" class="btn btn-emerald" type="button" onclick="syncEntireOptionChain(true)">⚡ Sync
-            Ask/Bid, Futures &amp; OI</button>
+            Ask/Bid &amp; Futures</button>
           <select id="autoSyncSelect" onchange="setAutoSyncInterval(this.value)">
             <option value="0">Auto-Sync: Off</option>
             <option value="15000">Auto-Sync: 15s</option>
@@ -176,10 +176,10 @@
           <div id="kpiTotalContracts" class="kpi-sub">0 raw clips · 0 DH synthetic</div>
         </div>
         <div class="kpi-card">
-          <div class="kpi-label">🎯 Tier 1–4 Flow Breakdown <button class="help-tip" type="button"
+          <div class="kpi-label">🎯 Core &amp; Insider Radar <button class="help-tip" type="button"
               onclick="openHelpModal('tiers')">?</button></div>
-          <div id="kpiCopySignals" class="kpi-val pnl-pos">0 T1 Signals</div>
-          <div id="kpiCheaperCount" class="kpi-sub">0 T3 Mega · 0 T4 +dOI · 0 Better Px</div>
+          <div id="kpiCopySignals" class="kpi-val pnl-pos">0 T1 · 0 Insider</div>
+          <div id="kpiCheaperCount" class="kpi-sub">0 Mega · 0 DH · 0 Better Px</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">📈 Market Regime &amp; 7d RV <button class="help-tip" type="button"
@@ -208,10 +208,10 @@
               id="tabCountAll" class="tab-count">0</span></button>
           <button class="tab-btn" data-tab="signals" type="button" onclick="setViewTab('signals')">🎯 Tier 1 Signals
             (S1–S5) <span id="tabCountSignals" class="tab-count">0</span></button>
-          <button class="tab-btn" data-tab="mega" type="button" onclick="setViewTab('mega')">🚨 Tier 3 Mega (&ge;<span
+          <button class="tab-btn" data-tab="insider" type="button" onclick="setViewTab('insider')">🕵️ SIG_INSIDER
+            <span id="tabCountInsider" class="tab-count">0</span></button>
+          <button class="tab-btn" data-tab="mega" type="button" onclick="setViewTab('mega')">🚨 Mega Whale (&ge;<span
               id="tabT3MinLbl">200</span>) <span id="tabCountMega" class="tab-count">0</span></button>
-          <button class="tab-btn" data-tab="tape" type="button" onclick="setViewTab('tape')">🔥 Tier 4 New Open (+dOI)
-            <span id="tabCountTape" class="tab-count">0</span></button>
           <button class="tab-btn" data-tab="hedged" type="button" onclick="setViewTab('hedged')">🛡️ Synthetic DH Desk
             <span id="tabCountHedged" class="tab-count">0</span></button>
           <button class="tab-btn" data-tab="cheaper" type="button" onclick="setViewTab('cheaper')">💎 Better Ask/Bid Now
@@ -352,14 +352,13 @@
               <option value="rfqDirCode:1">JSONL direction (BUY→SELL)</option>
               <option value="comboIdSort:1">JSONL combo_id (A→Z)</option>
             </optgroup>
-            <optgroup label="Quant V3 Risk, OI &amp; PnL">
+            <optgroup label="Quant V4 Plateau RR, Risk &amp; PnL">
+              <option value="plateauRr:-1">Plateau Convex RR (High→Low)</option>
               <option value="actionMaxRiskUsd:-1">Max Risk USD (High→Low)</option>
               <option value="whaleNetEntryUsd:-1">Net Entry USD Notional (High→Low)</option>
               <option value="beMovePct:1">Tightest Breakeven % (Low→High)</option>
               <option value="entryDte:1">Shortest Entry DTE (Low→High)</option>
               <option value="actionRr:-1">Setup RR (High→Low)</option>
-              <option value="netDeltaOi:-1">Tier 4 Net +dOI (High→Low)</option>
-              <option value="takerSlipUsd:-1">Taker Mark Concession USD</option>
               <option value="whaleMtmPnlUsd:-1">Whale Side MTM PnL USD</option>
               <option value="actionPnlUsd:-1">My Action MTM PnL USD</option>
             </optgroup>
@@ -419,10 +418,14 @@
             id="cfgMaxExpiryPct" type="number" min="1" max="50" step="0.5" value="6.0"></div>
         <div class="form-row"><label for="cfgMaxOpenPct">Total Concurrent Open Cap (%)</label><input id="cfgMaxOpenPct"
             type="number" min="5" max="100" step="1" value="22.0"></div>
-        <div class="form-row"><label for="cfgTier3MinCts">Tier 3 Mega Whale Min Contracts</label><input
+        <div class="form-row"><label for="cfgTier3MinCts">Mega Whale Min Contracts</label><input
             id="cfgTier3MinCts" type="number" min="10" step="10" value="200"></div>
-        <div class="form-row"><label for="cfgTier4OiRatio">Tier 4 New-Open dOI Ratio (0–1)</label><input
-            id="cfgTier4OiRatio" type="number" min="0" max="1" step="0.05" value="0.50"></div>
+        <div class="form-row"><label for="cfgInsiderMinCts">SIG_INSIDER Min Contracts</label><input
+            id="cfgInsiderMinCts" type="number" min="25" step="25" value="150"></div>
+        <div class="form-row"><label for="cfgInsiderMaxDte">SIG_INSIDER Max Front DTE (d)</label><input
+            id="cfgInsiderMaxDte" type="number" min="1" max="45" step="1" value="15"></div>
+        <div class="form-row"><label for="cfgInsiderMinRr">SIG_INSIDER Min Plateau RR (x)</label><input
+            id="cfgInsiderMinRr" type="number" min="2" max="50" step="0.5" value="6.0"></div>
         <div class="form-row">
           <label for="cfgVanillaStyle">Retail Vanilla DH Style</label>
           <select id="cfgVanillaStyle">

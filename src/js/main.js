@@ -1,7 +1,7 @@
 // Global listeners & Terminal V3 bootstrap
 
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) { unseenSignalCount = 0; document.title = 'Deribit Block RFQ Quant Terminal V3'; }
+  if (!document.hidden) { unseenSignalCount = 0; document.title = 'Deribit Block RFQ Quant Terminal V4'; }
 });
 
 document.addEventListener('keydown', e => {
@@ -13,6 +13,7 @@ document.addEventListener('keydown', e => {
   }
   if (e.key === '/') { e.preventDefault(); document.getElementById('searchInput')?.focus(); }
   else if (e.key === 's') setViewTab(currentViewTab === 'signals' ? 'all' : 'signals');
+  else if (e.key === 'i') setViewTab(currentViewTab === 'insider' ? 'all' : 'insider');
   else if (e.key === 'm') setViewTab(currentViewTab === 'mega' ? 'all' : 'mega');
   else if (e.key === 'd') setViewTab(currentViewTab === 'hedged' ? 'all' : 'hedged');
   else if (e.key === 'r' && !document.getElementById('dashboardScreen').classList.contains('hidden')) syncEntireOptionChain(true);

@@ -5,10 +5,10 @@ function getStrategyPayoffTimeline(strategy) {
   const optLegs = getCheckedLegs(strategy).filter(l => !l.isFuture);
   const refLegs = optLegs.length ? optLegs : strategy.legs.filter(l => !l.isFuture);
   const expiryTimes = refLegs.map(l => parseExpiryToDate(l.expiry).getTime()).filter(t => Number.isFinite(t) && t > 0);
-  const latestExpiry = expiryTimes.length ? Math.max(...expiryTimes) : (now + 7 * 86400000);
-  const expiryDate = new Date(Math.max(now, latestExpiry)).toISOString().slice(0, 10);
+  const frontExpiry = expiryTimes.length ? Math.min(...expiryTimes) : (now + 7 * 86400000);
+  const expiryDate = new Date(Math.max(now, frontExpiry)).toISOString().slice(0, 10);
   const maxDays = Math.max(0, Math.round((Date.parse(expiryDate + 'T00:00:00Z') - Date.parse(todayDate + 'T00:00:00Z')) / 86400000));
-  return { today: todayDate, expiryDate, maxExpiry: latestExpiry, maxDays };
+  return { today: todayDate, expiryDate, maxExpiry: frontExpiry, maxDays };
 }
 function getPayoffDateForDay(dayOffset, timeline) {
   const d = new Date(timeline.today + 'T00:00:00Z');
@@ -107,6 +107,7 @@ function renderDrawerPayoffTab(strategy, body, spot, ivUsed, polaritySign) {
     '<span class="greek-pill">Vega (+1% IV): <strong id="gVega_' + strategy.id + '" class="num">' + formatUsdSigned(greeks.vegaPctUsd, 2) + '</strong></span>' +
     '<span class="greek-pill">±1σ Cone: <strong id="sigmaLbl_' + strategy.id + '" class="num">' + fmtUsd(oneSigmaLow, 0) + ' – ' + fmtUsd(oneSigmaHigh, 0) + '</strong></span>' +
     '<span class="greek-pill">Net PoP: <strong class="num" style="color:#7ea3f4">' + (expStats.popPct != null ? formatNumber(expStats.popPct, 1) + '%' : '-') + '</strong></span>' +
+    (strategy.plateau?.plateauRr != null ? '<span class="greek-pill" style="border-color:rgba(226,173,86,0.4)">Plateau RR: <strong class="num pnl-warn">' + formatNumber(strategy.plateau.plateauRr, 1) + 'x</strong></span>' : '') +
     '</div>' +
     '<div class="payoff-controls">' +
     '<label style="display:inline-flex;align-items:center;gap:5px">Scale: <select id="scaleMode_' + strategy.id + '">' +
@@ -137,6 +138,7 @@ function renderDrawerPayoffTab(strategy, body, spot, ivUsed, polaritySign) {
   const refreshCurve = () => {
     strategy.payoffScaleMode = scaleSelect.value;
     strategy.payoffDays = Number(dayInput.value);
+    if (Number(ivInput.value) !== Math.round(ivUsed)) strategy.payoffIvChanged = true;
     strategy.payoffIv = Number(ivInput.value);
     const sLow = Math.round(spot * Math.exp(-(strategy.payoffIv / 100) * Math.sqrt(expYears)));
     const sHigh = Math.round(spot * Math.exp((strategy.payoffIv / 100) * Math.sqrt(expYears)));
@@ -204,7 +206,8 @@ function mountPayoffChart(strategy, canvas, timeline, liveSpot, oneSigmaLow, one
       if (leg.isFuture) return tot + evaluateFutureLegPnlUsd(leg, s, polaritySign, perpModel, entryU) * scale;
       const exp = parseExpiryToDate(leg.expiry).getTime();
       const yrs = Math.max(0, (exp - ts) / (365.25 * 86400000));
-      const val = calculateOptionValue(s, leg.strike, leg.type, yrs, ivDec);
+      const legIv = (!strategy.payoffIvChanged && leg.impliedVolDec) ? leg.impliedVolDec : ivDec;
+      const val = calculateOptionValue(s, leg.strike, leg.type, yrs, legIv);
       return tot + ((leg.side === 'buy' ? 1 : -1) * polaritySign) * (val - entryU) * leg.size * scale;
     }, 0) - feeDragScaled;
   };

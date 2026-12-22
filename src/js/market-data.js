@@ -12,6 +12,16 @@ async function syncEntireOptionChain(manualNotify = false) {
         if (bRes.ok) {
           const bJson = await bRes.json();
           if (bJson?.oi && typeof bJson.oi === 'object') chainBook.baselineOi = Object.assign({}, bJson.oi, chainBook.baselineOi);
+          if (bJson?.settings) {
+            const st = bJson.settings;
+            if (st.megaWhaleMinContracts || st.tier3MinContracts) {
+              v2Settings.megaWhaleMinContracts = Number(st.megaWhaleMinContracts || st.tier3MinContracts);
+              v2Settings.tier3MinContracts = v2Settings.megaWhaleMinContracts;
+            }
+            if (st.insiderMinContracts) v2Settings.insiderMinContracts = Number(st.insiderMinContracts);
+            if (st.insiderMaxFrontDte) v2Settings.insiderMaxFrontDte = Number(st.insiderMaxFrontDte);
+            if (st.insiderMinPlateauRr) v2Settings.insiderMinPlateauRr = Number(st.insiderMinPlateauRr);
+          }
           if (bJson?.regime) {
             marketRegime.trend = bJson.regime.trend || marketRegime.trend;
             marketRegime.volRegime = bJson.regime.volRegime || marketRegime.volRegime;
@@ -86,7 +96,7 @@ async function syncEntireOptionChain(manualNotify = false) {
   } catch (err) {
     if (manualNotify) showBanner('Live Deribit book sync warning: ' + err.message, 'warn');
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '⚡ Sync Ask/Bid, Futures & OI'; }
+    if (btn) { btn.disabled = false; btn.textContent = '⚡ Sync Ask/Bid & Futures'; }
   }
 }
 
@@ -257,6 +267,7 @@ function applyChainBookToStrategies() {
       strategy.liveActionRr = null; strategy.rrSlipPct = null;
     }
   });
+  enrichParsedStrategiesV4();
 }
 
 function isCheaperThanWhale(s) {

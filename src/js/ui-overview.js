@@ -1,4 +1,4 @@
-// Pulse strip, KPIs, view tabs, sleeve sub-filters, navigation & order ticket copy
+// Pulse strip, KPIs, view tabs, sleeve sub-filters, navigation & V4 Ultra-Minimal ticket copy
 
 function updatePulseAndKpis() {
   document.getElementById('pulseBtcSpot').textContent = chainBook.btcSpot ? fmtUsd(chainBook.btcSpot, 0) : '-';
@@ -18,7 +18,7 @@ function updatePulseAndKpis() {
   }
 
   document.getElementById('kpiRegimeState').textContent = marketRegime.trend;
-  document.getElementById('kpiRegimeSub').textContent = '7d: ' + (marketRegime.ret7d >= 0 ? '+' : '') + formatNumber(marketRegime.ret7d, 1) + '% · 30d: ' + (marketRegime.ret30d >= 0 ? '+' : '') + formatNumber(marketRegime.ret30d, 1) + '% · RV: ' + formatNumber(marketRegime.rv7d, 1) + '%';
+  document.getElementById('kpiRegimeSub').textContent = '7d: ' + (marketRegime.ret7d >= 0 ? '+' : '') + formatNumber(marketRegime.ret7d, 1) + '% \u00B7 30d: ' + (marketRegime.ret30d >= 0 ? '+' : '') + formatNumber(marketRegime.ret30d, 1) + '% \u00B7 RV: ' + formatNumber(marketRegime.rv7d, 1) + '%';
 
   let callVol = 0, putVol = 0;
   globalDataset.forEach(r => { if (r.category.startsWith('Call')) callVol += r.volume; else putVol += r.volume; });
@@ -28,29 +28,30 @@ function updatePulseAndKpis() {
   document.getElementById('pulseSyncAge').textContent = chainBook.lastSyncMs ? new Date(chainBook.lastSyncMs).toTimeString().split(' ')[0] : 'Pending';
 
   const signals = parsedStrategies.filter(s => s.isSignal);
+  const insiders = parsedStrategies.filter(s => s.isInsider);
   const megaList = parsedStrategies.filter(s => s.isTier3Mega);
-  const t4List = parsedStrategies.filter(s => s.isTier4NewOpen);
   const dhList = parsedStrategies.filter(s => s.hasHedge);
   const cheaper = parsedStrategies.filter(s => isCheaperThanWhale(s));
 
   document.getElementById('kpiTotalCombos').textContent = formatNumber(parsedStrategies.length, 0);
-  document.getElementById('kpiTotalContracts').textContent = formatNumber(rawFetchedRfqs.length, 0) + ' raw clips · ' + formatNumber(dhList.length, 0) + ' DH synthetic';
-  document.getElementById('kpiCopySignals').textContent = formatNumber(signals.length, 0) + ' T1 Signals';
-  document.getElementById('kpiCheaperCount').textContent = megaList.length + ' T3 Mega · ' + t4List.length + ' T4 +dOI · ' + cheaper.length + ' Better Px';
+  document.getElementById('kpiTotalContracts').textContent = formatNumber(rawFetchedRfqs.length, 0) + ' raw clips \u00B7 ' + formatNumber(dhList.length, 0) + ' DH synthetic';
+  document.getElementById('kpiCopySignals').textContent = signals.length + ' T1 \u00B7 ' + insiders.length + ' Insider';
+  document.getElementById('kpiCheaperCount').textContent = megaList.length + ' Mega \u00B7 ' + dhList.length + ' DH \u00B7 ' + cheaper.length + ' Better Px';
 
   const cap = getPortfolioCapState();
   const openPct = (cap.totalOpenUsd / cap.bankroll) * 100.0, friPct = (cap.peakExpUsd / cap.bankroll) * 100.0;
   document.getElementById('kpiMyOpenRisk').textContent = fmtUsd(cap.totalOpenUsd, 0);
-  document.getElementById('kpiMyOpenPnl').textContent = 'Fri Peak: ' + formatNumber(friPct, 1) + '%/' + v2Settings.maxExpiryCapPct + '% · Tot: ' + formatNumber(openPct, 1) + '%/' + v2Settings.maxOpenCapPct + '%';
+  document.getElementById('kpiMyOpenPnl').textContent = 'Fri Peak: ' + formatNumber(friPct, 1) + '%/' + v2Settings.maxExpiryCapPct + '% \u00B7 Tot: ' + formatNumber(openPct, 1) + '%/' + v2Settings.maxOpenCapPct + '%';
 
-  document.getElementById('tabT3MinLbl').textContent = formatNumber(v2Settings.tier3MinContracts, 0);
-  document.getElementById('tabCountAll').textContent = parsedStrategies.length;
-  document.getElementById('tabCountSignals').textContent = signals.length;
-  document.getElementById('tabCountMega').textContent = megaList.length;
-  document.getElementById('tabCountTape').textContent = t4List.length;
-  document.getElementById('tabCountHedged').textContent = dhList.length;
-  document.getElementById('tabCountCheaper').textContent = cheaper.length;
-  document.getElementById('tabCountPortfolio').textContent = activeCopies.length;
+  const megaMin = v2Settings.megaWhaleMinContracts || v2Settings.tier3MinContracts || 200;
+  const elT3 = document.getElementById('tabT3MinLbl'); if (elT3) elT3.textContent = formatNumber(megaMin, 0);
+  const elAll = document.getElementById('tabCountAll'); if (elAll) elAll.textContent = parsedStrategies.length;
+  const elSig = document.getElementById('tabCountSignals'); if (elSig) elSig.textContent = signals.length;
+  const elIns = document.getElementById('tabCountInsider'); if (elIns) elIns.textContent = insiders.length;
+  const elMeg = document.getElementById('tabCountMega'); if (elMeg) elMeg.textContent = megaList.length;
+  const elHed = document.getElementById('tabCountHedged'); if (elHed) elHed.textContent = dhList.length;
+  const elChp = document.getElementById('tabCountCheaper'); if (elChp) elChp.textContent = cheaper.length;
+  const elPrt = document.getElementById('tabCountPortfolio'); if (elPrt) elPrt.textContent = activeCopies.length;
 }
 
 function setViewTab(tab) {
@@ -122,40 +123,42 @@ function copyOrderTicket(strategyId, btnEl, forceType = null) {
   if (forceType === 'vanilla' && s.hasHedge) {
     const twin = buildRetailVanillaTwin(s, getActiveDrawerPolaritySign(s));
     if (twin && navigator.clipboard?.writeText) {
-      const txt = '🟣 RETAIL VANILLA TICKET (RFQ #' + s.id + ')\n' + twin.label + '\n' +
+      const txt = '\u{1F7E3} RETAIL VANILLA TICKET (RFQ #' + s.id + ')\n' + twin.label + '\n' +
         twin.legs.map((tl, i) => (i + 1) + ') ' + tl.side.toUpperCase() + ' 1.0x ' + tl.instrument + ' @ ' + formatNumber(tl.entryPrice, 4) + ' (' + fmtUsd(tl.entryPriceUsd, 0) + ' ' + tl.quoteSideUsed + ')').join('\n');
-      navigator.clipboard.writeText(txt).then(() => { const o = btnEl.textContent; btnEl.textContent = '✓ Vanilla Copied'; setTimeout(() => { btnEl.textContent = o; }, 1300); });
+      navigator.clipboard.writeText(txt).then(() => { const o = btnEl.textContent; btnEl.textContent = '\u2713 Vanilla Copied'; setTimeout(() => { btnEl.textContent = o; }, 1300); });
       return;
     }
   }
+
   const pol = s.polaritySign || 1, budget = getTargetTradeRiskUsd(s);
   const checked = getCheckedLegs(s);
-  const scale = (s.actionMaxRiskUsd && s.actionMaxRiskUsd > 0) ? (budget / s.actionMaxRiskUsd) : 1;
+  const refR = s.actionMaxRiskUsd || Math.abs(s.plateau?.plateauUsd || 0);
+  const scale = (refR && refR > 0) ? (budget / refR) : 1;
   const tInfo = formatTimestampWithSession(s.timestamp);
+  const icon = s.isInsider ? '\u{1F575}\uFE0F' : (s.mode === 'FADE' ? '\u{1F504}' : '\u{1F40B}');
   const lines = [
-    '🐋 WHALE BLOCK RFQ V3: ' + s.strategyName + (s.isSignal ? ' [' + s.sleeveFull + ']' : ''),
-    'ID: ' + s.id + ' | Size: ' + formatNumber(s.amount, 1) + ' cts | BTC: ' + fmtUsd(s.btcPriceAtEntry, 0) + ' | DTE: ' + formatNumber(s.entryDte, 1) + 'd',
-    'Time: ' + tInfo.plainText,
-    'Tiers: T1=' + (s.sleeveFull || 'Watch') + ' | T2.1=' + s.sizeBucket + ' | T2.2=' + s.sessionTag + ' | T2.3=' + s.burstType + ' | T3=' + (s.isTier3Mega ? 'MEGA' : 'No') + ' | T4_OI=' + s.oiStatus,
-    'YOUR ACTION: ' + s.actionStructure + ' | My 1R Alloc: ' + fmtUsd(budget, 0)
+    icon + ' ' + s.strategyName + (s.hasHedge ? ' \u{1F6E1}\uFE0F Hedged' : ''),
   ];
-  if (s.hasHedge && v2Settings.useVanillaForDhCopy && s.retailTwin && s.mode === 'COPY') {
-    const vLots = roundDeribitLots(s.retailTwin.metrics.maxRiskUsd > 0 ? (budget / s.retailTwin.metrics.maxRiskUsd) : 0.1, selectedAsset, false);
-    s.retailTwin.legs.forEach((tl, idx) => {
-      lines.push((idx + 1) + ') BUY ' + vLots + 'x ' + tl.instrument + ' @ Ask ' + formatNumber(tl.entryPrice, 4) + ' (' + fmtUsd(tl.entryPriceUsd, 0) + ') [Retail Vanilla]');
-    });
-  } else {
-    checked.forEach((l, idx) => {
-      const mySide = ((l.side === 'buy' ? 1 : -1) * pol) > 0 ? 'BUY' : 'SELL';
-      const rawQ = l.isFuture ? (l.usdNotional || l.size * s.btcPriceAtEntry) * scale : l.size * scale;
-      const lots = roundDeribitLots(rawQ, l.asset, l.isFuture);
-      lines.push((idx + 1) + ') ' + mySide + ' ' + (l.isFuture ? fmtUsd(lots, 0) : lots + 'x') + ' ' + l.instrument + ' (Entry ' + fmtUsd(l.entryPriceUsd, 0) + ' | Now ' + fmtUsd(l.currentPriceUsd, 0) + ')');
-    });
+  if (s.isInsider) {
+    lines.push('\u{1F525} SIG_INSIDER: COPY | Plateau ' + formatNumber(s.plateauRr, 1) + 'x' + (s.isMultiExpiry ? ' | \u23F0 Close @ Front 14:30 ICT' : ''));
+    if (s.insiderPlan) lines.push('\u{1F4A1} Small Acct: ' + s.insiderPlan.label + ' (~' + fmtUsd(s.insiderPlan.minLotCostUsd, 0) + '/0.1x)');
   }
+  if (s.isSignal) lines.push('\u{1F7E2} ' + s.sleeveFull + ' -> ' + s.actionStructure + ' | 1R: ' + fmtUsd(budget, 0));
+  lines.push('ID ' + s.id + ' | ' + tInfo.plainText + ' | DTE ' + formatNumber(s.entryDte, 1) + 'd');
+  lines.push('BTC ' + fmtUsd(s.btcPriceAtEntry, 0) + ' | ' + s.regimeAtEntry.trend + ' | RV ' + formatNumber(s.regimeAtEntry.rv7d, 0) + '%');
+  lines.push((s.isTier3Mega ? '\u{1F6A8} ' : '') + formatNumber(s.amount, 1) + ' cts \u00B7 ' + s.t2SizeHint + ' | ' + s.t2BurstTxt);
+
+  checked.forEach((l, idx) => {
+    const mySide = ((l.side === 'buy' ? 1 : -1) * pol) > 0 ? 'BUY' : 'SELL';
+    const rawQ = l.isFuture ? (l.usdNotional || l.size * s.btcPriceAtEntry) * scale : l.size * scale;
+    const lots = (s.isSignal || s.isInsider) ? roundDeribitLots(rawQ, l.asset, l.isFuture) : l.size;
+    lines.push((idx + 1) + ') ' + mySide + ' ' + (l.isFuture ? fmtUsd(lots, 0) : formatNumber(lots, 1) + 'x') + ' ' + l.instrument + ' @ ' + fmtUsd(l.entryPriceUsd, 0) + (l.currentPriceUsd ? ' (Now ' + fmtUsd(l.currentPriceUsd, 0) + ')' : ''));
+  });
+
   if (navigator.clipboard?.writeText) {
     navigator.clipboard.writeText(lines.join('\n')).then(() => {
       const orig = btnEl.textContent;
-      btnEl.textContent = '✓ Copied';
+      btnEl.textContent = '\u2713 Copied';
       setTimeout(() => { btnEl.textContent = orig; }, 1300);
     }).catch(() => { });
   }

@@ -87,7 +87,7 @@ function evaluateStage3V3SleeveAndTiers(strategyName, baseOptStrategy, entryDte,
   if (clipCount >= 5) { burstType = 'Whale Sweep (5+)'; t2BurstTxt = 'Whale Sweep ' + clipCount + 'x (Copy +1.00R)'; t2BurstCls = 'badge-pos'; }
   else if (clipCount >= 2) { burstType = 'Split Clip (2-4)'; t2BurstTxt = 'Split Clip ' + clipCount + 'x'; t2BurstCls = 'badge-info'; }
 
-  const isTier3Mega = ideaContracts >= (v2Settings.tier3MinContracts || 200);
+  const isTier3Mega = ideaContracts >= (v2Settings.megaWhaleMinContracts || v2Settings.tier3MinContracts || 200);
 
   let slv = {
     isSignal: false, sleeve: null, sleeveFull: null, mode: 'COPY', polaritySign: 1, weight: 1.0,
@@ -203,4 +203,63 @@ function computeTerminalExpectation(strategy, spot, ivPct, polaritySign = 1, act
     evUsd += w * termPnl;
   }
   return { popPct: weightSum > 0 ? (winWeight / weightSum) * 100 : null, expectedTerminalPnlUsd: weightSum > 0 ? evUsd / weightSum : null };
+}
+
+function evaluateSigInsider(legs, plateau, ideaContracts, entryDte) {
+  if (!v2Settings.enableInsiderAlerts || !plateau?.valid) return false;
+  const optCount = (legs || []).filter(l => !l.isFuture).length;
+  if (optCount < 2) return false;
+  if (ideaContracts < (v2Settings.insiderMinContracts || 150)) return false;
+  if (entryDte == null || entryDte <= 0.05 || entryDte > (v2Settings.insiderMaxFrontDte || 15)) return false;
+  if (plateau.minLongOtmPct > 12.0) return false;
+
+  const minRr = v2Settings.insiderMinPlateauRr || 6.0;
+  if (plateau.plateauType === 'DEBIT_FLAT_CONVEX' && plateau.plateauRr >= minRr) return true;
+  if (
+    plateau.plateauType === 'CREDIT_BONUS_CONVEX' &&
+    plateau.plateauRr >= 3.0 &&
+    plateau.peakGainAboveFlat >= Math.max(15000, 30.0 * ideaContracts)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+function enrichParsedStrategiesV4() {
+  if (!Array.isArray(parsedStrategies)) return;
+  const megaMin = v2Settings.megaWhaleMinContracts || v2Settings.tier3MinContracts || 200;
+
+  parsedStrategies.forEach(s => {
+    const optLegs = (s.legs || []).filter(l => !l.isFuture);
+    if (!optLegs.length) return;
+
+    const expList = optLegs.map(l => l.expMs || parseExpiryToDate(l.expiry).getTime()).filter(t => t > 0);
+    if (!expList.length) return;
+    s.minExpMs = Math.min(...expList);
+    s.maxExpMs = Math.max(...expList);
+    s.backDte = Math.max(0, (s.maxExpMs - Date.now()) / 86400000);
+    s.isMultiExpiry = new Set(optLegs.map(l => l.expiry)).size > 1;
+    s.totalLegQty = optLegs.reduce((acc, l) => acc + (Number(l.size) || 0), 0);
+    s.isTier3Mega = (Number(s.amount) || 0) >= megaMin;
+
+    const spot0 = s.btcPriceAtEntry || optLegs[0].entryIndexPrice || chainBook.btcSpot || optLegs[0].strike;
+    optLegs.forEach(l => {
+      if (!l.impliedVolDec && l.entryPriceUsd > 0 && spot0 > 0) {
+        const legExp = l.expMs || parseExpiryToDate(l.expiry).getTime();
+        const yrs = Math.max(1 / 365.25, (legExp - (s.timestamp || Date.now())) / (365.25 * 86400000));
+        l.impliedVolDec = invertOptionImpliedVol(l.entryPriceUsd, spot0, l.strike, yrs, l.type);
+      }
+    });
+
+    const chk = getCheckedLegs(s);
+    s.plateau = computePlateauConvexMetrics(chk, spot0, s.minExpMs, s.amount, s.totalLegQty);
+    s.plateauRr = s.plateau.plateauRr;
+    s.isInsider = evaluateSigInsider(s.legs, s.plateau, s.amount, s.entryDte);
+    s.insiderPlan = s.isInsider ? buildInsiderRetailSpreadPlan(s) : null;
+
+    if ((!s.breakevens || s.breakevens.length === 0) && s.plateau.frontBreakevens?.length) {
+      s.breakevens = s.plateau.frontBreakevens;
+      s.beMovePct = s.plateau.frontBeMovePct;
+    }
+  });
 }

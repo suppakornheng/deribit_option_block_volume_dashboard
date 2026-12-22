@@ -208,6 +208,27 @@ function loadSampleDemoDataset() {
 
   const sampleRfqs = [
     {
+      id: 60155, timestamp: now - 120000, amount: 500, direction: 'buy', mark_price: 0.0004, combo_id: 'INSIDER-DIAG-60155',
+      trades: [{ price: 0.0004, amount: 500, direction: 'buy' }],
+      legs: [
+        { price: 0.0163, instrument_name: 'BTC-' + exp7d + '-62000-P', direction: 'buy', ratio: 1 },
+        { price: 0.0142, instrument_name: 'BTC-' + exp14d + '-60000-P', direction: 'sell', ratio: 1 },
+        { price: 0.0017, instrument_name: 'BTC-' + exp14d + '-74000-C', direction: 'sell', ratio: 1 }
+      ],
+      index_prices: { btc_usd: spot }
+    },
+    {
+      id: 63220, timestamp: now - 180000, amount: 500, direction: 'buy', mark_price: -0.0015, combo_id: 'INSIDER-CREDIT-63220',
+      trades: [{ price: -0.0015, amount: 500, direction: 'buy' }],
+      legs: [
+        { price: 0.0083, instrument_name: 'BTC-' + exp7d + '-74000-C', direction: 'sell', ratio: 1 },
+        { price: 0.0121, instrument_name: 'BTC-' + exp14d + '-74000-C', direction: 'sell', ratio: 1 },
+        { price: 0.0520, instrument_name: 'BTC-' + exp21d + '-58000-P', direction: 'sell', ratio: 1 },
+        { price: 0.0709, instrument_name: 'BTC-' + exp21d + '-60000-P', direction: 'buy', ratio: 1 }
+      ],
+      index_prices: { btc_usd: spot }
+    },
+    {
       id: 48610, timestamp: now - 240000, amount: 25, direction: 'buy', mark_price: 0.0235, combo_id: 'BTC-' + exp7d + '-65000-C',
       trades: [{ price: 0.0240, amount: 25, direction: 'buy', hedge_amount: 727500 }],
       legs: [{ price: 0.0240, instrument_name: 'BTC-' + exp7d + '-65000-C', direction: 'buy', ratio: 1 }],
@@ -244,6 +265,13 @@ function loadSampleDemoDataset() {
   chainBook.btcSpot = 63520; chainBook.perpBid = 63518.5; chainBook.perpAsk = 63521.5; chainBook.ethSpot = 3140; chainBook.atmIv = 38.2; chainBook.lastSyncMs = now;
   const demoBook = {
     'BTC-PERPETUAL': { isFuture: true, openInterest: 12500000, bidPrice: 63518.5, askPrice: 63521.5, underlyingPrice: 63520 },
+    ['BTC-' + exp7d + '-62000-P']: { isFuture: false, openInterest: 680, bidPrice: 0.0185, askPrice: 0.0192, markIv: 39.2, underlyingPrice: 63520 },
+    ['BTC-' + exp7d + '-58000-P']: { isFuture: false, openInterest: 540, bidPrice: 0.0048, askPrice: 0.0053, markIv: 41.0, underlyingPrice: 63520 },
+    ['BTC-' + exp7d + '-74000-C']: { isFuture: false, openInterest: 590, bidPrice: 0.0068, askPrice: 0.0074, markIv: 40.1, underlyingPrice: 63520 },
+    ['BTC-' + exp14d + '-60000-P']: { isFuture: false, openInterest: 620, bidPrice: 0.0148, askPrice: 0.0155, markIv: 39.8, underlyingPrice: 63520 },
+    ['BTC-' + exp14d + '-74000-C']: { isFuture: false, openInterest: 610, bidPrice: 0.0105, askPrice: 0.0112, markIv: 40.4, underlyingPrice: 63520 },
+    ['BTC-' + exp21d + '-58000-P']: { isFuture: false, openInterest: 490, bidPrice: 0.0505, askPrice: 0.0518, markIv: 41.2, underlyingPrice: 63520 },
+    ['BTC-' + exp21d + '-60000-P']: { isFuture: false, openInterest: 510, bidPrice: 0.0702, askPrice: 0.0716, markIv: 41.0, underlyingPrice: 63520 },
     ['BTC-' + exp7d + '-65000-C']: { isFuture: false, openInterest: 340, bidPrice: 0.0242, askPrice: 0.0248, markIv: 37.8, underlyingPrice: 63520 },
     ['BTC-' + exp7d + '-61000-P']: { isFuture: false, openInterest: 295, bidPrice: 0.0086, askPrice: 0.0090, markIv: 38.5, underlyingPrice: 63520 },
     ['BTC-' + exp7d + '-63000-C']: { isFuture: false, openInterest: 210, bidPrice: 0.0210, askPrice: 0.0216, markIv: 37.9, underlyingPrice: 63520 },
@@ -260,7 +288,7 @@ function loadSampleDemoDataset() {
   selectedAsset = 'BTC';
   globalDataset = parseRawJsonLines(sampleRfqs.map(r => JSON.stringify(r)).join('\n'));
   updateExpiryFilterDropdown();
-  swapScreenToDashboard('SAMPLE DATA PREVIEW (V3)', true);
-  showBanner('Sample Data Loaded: Inspect #48610 (S5 DH Long Call + Perp -> Synthetic Straddle), #48592 (Your Log: Sell Pkg = Short 75k Put + Short Perp), #48620 (240 cts Tier 3 Mega Whale S2 Fade), and try checking/unchecking individual legs!', 'warn');
+  swapScreenToDashboard('SAMPLE DATA PREVIEW (V4)', true);
+  showBanner('Sample Data V4 Loaded: Inspect #60155 & #63220 (500 cts SIG_INSIDER Financed Diagonals w/ Front-Expiry Plateau RR), #48610 (S5 DH Synthetic Straddle + Vanilla Twin), and #48620 (240 cts Mega S2 Fade)!', 'warn');
   renderChart(); renderGexChart(); processAndRenderPositions();
 }
