@@ -47,7 +47,7 @@ function connectDeribitWebSocket() {
           if (added) {
             updateExpiryFilterDropdown(); processAndRenderPositions(); renderChart();
             if (audioChimeEnabled) playSignalChime();
-            if (document.hidden) { unseenSignalCount++; document.title = '(' + unseenSignalCount + ' New!) ' + selectedAsset + ' Terminal V3'; }
+            if (document.hidden) { unseenSignalCount++; document.title = '(' + unseenSignalCount + ' New!) ' + selectedAsset + ' Terminal V4.2'; }
           }
         }
       } catch (e) { }
@@ -203,28 +203,32 @@ function loadSampleDemoDataset() {
     const months = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
     return d.getUTCDate() + months[d.getUTCMonth()] + String(d.getUTCFullYear()).slice(-2);
   };
-  const exp7d = fmtExp(7), exp14d = fmtExp(14), exp21d = fmtExp(21), exp45d = fmtExp(45), now = Date.now(), spot = 63263.66;
+  const exp7d = fmtExp(7), exp14d = fmtExp(14), exp21d = fmtExp(21), exp63d = fmtExp(63);
+  const now = Date.now(), spot = 63263.66;
   Object.assign(marketRegime, { trend: 'Range / Chop', volRegime: 'Low RV (<40%)', ret7d: 1.2, ret30d: 4.5, rv7d: 36.8, candles1h: [], updatedAtMs: now });
 
   const sampleRfqs = [
+    // 1) DeriTrade / Bybit-style Call Calendar Spread (test Time Slider past T1 -> Auto-Settle & Detach + Ghost Tent!)
     {
-      id: 48688, timestamp: now - 60000, amount: 40, direction: 'buy', mark_price: 0.0148, combo_id: 'PCAL-68000',
-      trades: [{ price: 0.0150, amount: 40, direction: 'buy' }],
+      id: 64801, timestamp: now - 120000, amount: 40, direction: 'buy', mark_price: 0.0412, combo_id: 'CCAL-' + exp7d + '-' + exp63d,
+      trades: [{ price: 0.0415, amount: 40, direction: 'buy' }],
       legs: [
-        { instrument_name: 'BTC-' + exp14d + '-68000-P', direction: 'sell', price: 0.0790, ratio: 1 },
-        { instrument_name: 'BTC-' + exp45d + '-68000-P', direction: 'buy', price: 0.0940, ratio: 1 }
+        { instrument_name: 'BTC-' + exp7d + '-64000-C', direction: 'sell', price: 0.0155, ratio: 1 },
+        { instrument_name: 'BTC-' + exp63d + '-64000-C', direction: 'buy', price: 0.0570, ratio: 1 }
       ],
       index_prices: { btc_usd: spot }
     },
+    // 2) Stage 4 SIG_INSIDER Financed Diagonal (#60155 / #63220 archetype: >=150 cts, DTE <=15d, high Plateau RR)
     {
-      id: 60155, timestamp: now - 120000, amount: 200, direction: 'buy', mark_price: 0.0018, combo_id: 'CDIAG-INSIDER',
-      trades: [{ price: 0.0020, amount: 200, direction: 'buy' }],
+      id: 60155, timestamp: now - 180000, amount: 200, direction: 'buy', mark_price: 0.0024, combo_id: 'DIAG-INSIDER-' + exp14d,
+      trades: [{ price: 0.0025, amount: 200, direction: 'buy' }],
       legs: [
-        { instrument_name: 'BTC-' + exp7d + '-67000-C', direction: 'sell', price: 0.0078, ratio: 2 },
-        { instrument_name: 'BTC-' + exp45d + '-65000-C', direction: 'buy', price: 0.0176, ratio: 1 }
+        { instrument_name: 'BTC-' + exp14d + '-61000-P', direction: 'sell', price: 0.0195, ratio: 1 },
+        { instrument_name: 'BTC-' + exp63d + '-68000-C', direction: 'buy', price: 0.0220, ratio: 1 }
       ],
       index_prices: { btc_usd: spot }
     },
+    // 3) S5 Synthetic Straddle DH (Long Call + Short Perp Hedge)
     {
       id: 48610, timestamp: now - 240000, amount: 25, direction: 'buy', mark_price: 0.0235, combo_id: 'BTC-' + exp7d + '-65000-C',
       trades: [{ price: 0.0240, amount: 25, direction: 'buy', hedge_amount: 727500 }],
@@ -232,57 +236,67 @@ function loadSampleDemoDataset() {
       hedge: { price: 63270.0, amount: 727500, instrument_name: 'BTC-PERPETUAL', direction: 'sell' },
       index_prices: { btc_usd: spot }
     },
-    {
-      id: 48592, timestamp: now - 540000, amount: 5, direction: 'sell', mark_price: 0.21913, combo_id: 'BTC-' + exp21d + '-75000-P',
-      trades: [{ price: 0.2184, amount: 5, direction: 'sell', hedge_amount: 277770 }],
-      legs: [{ price: 0.2184, instrument_name: 'BTC-' + exp21d + '-75000-P', direction: 'buy', ratio: 1 }],
-      hedge: { price: 63274.97, amount: 277770, instrument_name: 'BTC-PERPETUAL', direction: 'buy' },
-      index_prices: { btc_usd: spot }
-    },
+    // 4) S1A Low-RV Long Strangle
     {
       id: 48615, timestamp: now - 360000, amount: 18, direction: 'buy', mark_price: 0.0185, combo_id: 'STRG-' + exp7d,
       trades: [{ price: 0.0188, amount: 18, direction: 'buy' }],
-      legs: [{ instrument_name: 'BTC-' + exp7d + '-65000-C', direction: 'buy', price: 0.0096, ratio: 1 }, { instrument_name: 'BTC-' + exp7d + '-61000-P', direction: 'buy', price: 0.0092, ratio: 1 }],
+      legs: [
+        { instrument_name: 'BTC-' + exp7d + '-65000-C', direction: 'buy', price: 0.0096, ratio: 1 },
+        { instrument_name: 'BTC-' + exp7d + '-61000-P', direction: 'buy', price: 0.0092, ratio: 1 }
+      ],
       index_prices: { btc_usd: spot }
     },
+    // 5) S2 Fade Mega Whale Unhedged Short Straddle (240 cts)
     {
       id: 48620, timestamp: now - 900000, amount: 240, direction: 'sell', mark_price: 0.0435, combo_id: 'STRD-' + exp14d,
       trades: [{ price: 0.0428, amount: 240, direction: 'sell' }],
-      legs: [{ instrument_name: 'BTC-' + exp14d + '-63000-C', direction: 'buy', price: 0.0216, ratio: 1 }, { instrument_name: 'BTC-' + exp14d + '-63000-P', direction: 'buy', price: 0.0212, ratio: 1 }],
+      legs: [
+        { instrument_name: 'BTC-' + exp14d + '-63000-C', direction: 'buy', price: 0.0216, ratio: 1 },
+        { instrument_name: 'BTC-' + exp14d + '-63000-P', direction: 'buy', price: 0.0212, ratio: 1 }
+      ],
       index_prices: { btc_usd: spot }
     },
+    // 6) S3 Fade Unhedged Bull Put Credit Spread
     {
       id: 48625, timestamp: now - 1500000, amount: 30, direction: 'buy', mark_price: -0.0110, combo_id: 'PSPRD-' + exp14d,
       trades: [{ price: -0.0105, amount: 30, direction: 'buy' }],
-      legs: [{ instrument_name: 'BTC-' + exp14d + '-61000-P', direction: 'sell', price: 0.0175, ratio: 1 }, { instrument_name: 'BTC-' + exp14d + '-57000-P', direction: 'buy', price: 0.0070, ratio: 1 }],
+      legs: [
+        { instrument_name: 'BTC-' + exp14d + '-61000-P', direction: 'sell', price: 0.0175, ratio: 1 },
+        { instrument_name: 'BTC-' + exp14d + '-57000-P', direction: 'buy', price: 0.0070, ratio: 1 }
+      ],
       index_prices: { btc_usd: spot }
     }
   ];
 
-  chainBook.btcSpot = 63520; chainBook.perpBid = 63518.5; chainBook.perpAsk = 63521.5; chainBook.ethSpot = 3140; chainBook.atmIv = 38.2; chainBook.lastSyncMs = now;
-  const demoBook = {
-    'BTC-PERPETUAL': { isFuture: true, openInterest: 12500000, bidPrice: 63518.5, askPrice: 63521.5, underlyingPrice: 63520 },
-    ['BTC-' + exp7d + '-65000-C']: { isFuture: false, openInterest: 340, bidPrice: 0.0242, askPrice: 0.0248, markIv: 37.8, underlyingPrice: 63520 },
-    ['BTC-' + exp7d + '-61000-P']: { isFuture: false, openInterest: 295, bidPrice: 0.0086, askPrice: 0.0090, markIv: 38.5, underlyingPrice: 63520 },
-    ['BTC-' + exp7d + '-63000-C']: { isFuture: false, openInterest: 210, bidPrice: 0.0210, askPrice: 0.0216, markIv: 37.9, underlyingPrice: 63520 },
-    ['BTC-' + exp7d + '-63000-P']: { isFuture: false, openInterest: 205, bidPrice: 0.0195, askPrice: 0.0201, markIv: 38.0, underlyingPrice: 63520 },
-    ['BTC-' + exp21d + '-75000-P']: { isFuture: false, openInterest: 190, bidPrice: 0.2110, askPrice: 0.2145, markIv: 41.2, underlyingPrice: 63520 },
-    ['BTC-' + exp14d + '-63000-C']: { isFuture: false, openInterest: 520, bidPrice: 0.0222, askPrice: 0.0228, markIv: 39.0, underlyingPrice: 63520 },
-    ['BTC-' + exp14d + '-63000-P']: { isFuture: false, openInterest: 510, bidPrice: 0.0202, askPrice: 0.0208, markIv: 39.1, underlyingPrice: 63520 },
-    ['BTC-' + exp14d + '-61000-P']: { isFuture: false, openInterest: 410, bidPrice: 0.0162, askPrice: 0.0168, markIv: 39.8, underlyingPrice: 63520 },
-    ['BTC-' + exp14d + '-57000-P']: { isFuture: false, openInterest: 390, bidPrice: 0.0064, askPrice: 0.0069, markIv: 41.5, underlyingPrice: 63520 },
-    ['BTC-' + exp14d + '-68000-P']: { isFuture: false, openInterest: 460, bidPrice: 0.0765, askPrice: 0.0785, markIv: 40.6, underlyingPrice: 63520 },
-    ['BTC-' + exp45d + '-68000-P']: { isFuture: false, openInterest: 520, bidPrice: 0.0935, askPrice: 0.0955, markIv: 43.2, underlyingPrice: 63520 },
-    ['BTC-' + exp7d + '-67000-C']: { isFuture: false, openInterest: 610, bidPrice: 0.0072, askPrice: 0.0077, markIv: 38.4, underlyingPrice: 63520 },
-    ['BTC-' + exp45d + '-65000-C']: { isFuture: false, openInterest: 740, bidPrice: 0.0178, askPrice: 0.0185, markIv: 42.8, underlyingPrice: 63520 }
+  chainBook.btcSpot = 63520; chainBook.perpBid = 63518.5; chainBook.perpAsk = 63521.5;
+  chainBook.ethSpot = 3140; chainBook.atmIv = 38.2; chainBook.lastSyncMs = now;
+  chainBook.spotIndex = { BTC: 63520, ETH: 3140 };
+  chainBook.forwards = {
+    ['BTC-' + exp7d]: 63610,
+    ['BTC-' + exp14d]: 63720,
+    ['BTC-' + exp21d]: 63840,
+    ['BTC-' + exp63d]: 64580
   };
-  chainBook.items = demoBook;
-  Object.entries(demoBook).forEach(([k, v]) => { chainBook.baselineOi[k] = v.isFuture ? v.openInterest : Math.max(10, v.openInterest - 130); });
+
+  chainBook.items = {
+    'BTC-PERPETUAL': { isFuture: true, openInterest: 12500000, bidPrice: 63518.5, askPrice: 63521.5, underlyingPrice: 63520 },
+    ['BTC-' + exp7d + '-64000-C']: { isFuture: false, openInterest: 410, bidPrice: 0.0148, askPrice: 0.0154, markIv: 38.0, underlyingPrice: 63610, indexPrice: 63520 },
+    ['BTC-' + exp63d + '-64000-C']: { isFuture: false, openInterest: 620, bidPrice: 0.0568, askPrice: 0.0580, markIv: 42.5, underlyingPrice: 64580, indexPrice: 63520 },
+    ['BTC-' + exp14d + '-61000-P']: { isFuture: false, openInterest: 410, bidPrice: 0.0162, askPrice: 0.0168, markIv: 39.8, underlyingPrice: 63720, indexPrice: 63520 },
+    ['BTC-' + exp63d + '-68000-C']: { isFuture: false, openInterest: 530, bidPrice: 0.0225, askPrice: 0.0234, markIv: 43.2, underlyingPrice: 64580, indexPrice: 63520 },
+    ['BTC-' + exp7d + '-65000-C']: { isFuture: false, openInterest: 340, bidPrice: 0.0242, askPrice: 0.0248, markIv: 37.8, underlyingPrice: 63610, indexPrice: 63520 },
+    ['BTC-' + exp7d + '-61000-P']: { isFuture: false, openInterest: 295, bidPrice: 0.0086, askPrice: 0.0090, markIv: 38.5, underlyingPrice: 63610, indexPrice: 63520 },
+    ['BTC-' + exp7d + '-63000-C']: { isFuture: false, openInterest: 210, bidPrice: 0.0210, askPrice: 0.0216, markIv: 37.9, underlyingPrice: 63610, indexPrice: 63520 },
+    ['BTC-' + exp7d + '-63000-P']: { isFuture: false, openInterest: 205, bidPrice: 0.0195, askPrice: 0.0201, markIv: 38.0, underlyingPrice: 63610, indexPrice: 63520 },
+    ['BTC-' + exp14d + '-63000-C']: { isFuture: false, openInterest: 520, bidPrice: 0.0222, askPrice: 0.0228, markIv: 39.0, underlyingPrice: 63720, indexPrice: 63520 },
+    ['BTC-' + exp14d + '-63000-P']: { isFuture: false, openInterest: 510, bidPrice: 0.0202, askPrice: 0.0208, markIv: 39.1, underlyingPrice: 63720, indexPrice: 63520 },
+    ['BTC-' + exp14d + '-57000-P']: { isFuture: false, openInterest: 390, bidPrice: 0.0064, askPrice: 0.0069, markIv: 41.5, underlyingPrice: 63720, indexPrice: 63520 }
+  };
 
   selectedAsset = 'BTC';
   globalDataset = parseRawJsonLines(sampleRfqs.map(r => JSON.stringify(r)).join('\n'));
   updateExpiryFilterDropdown();
-  swapScreenToDashboard('SAMPLE DATA PREVIEW (V4.1)', true);
-  showBanner('V4.1 Sample Data Loaded: Open #48688 (Bybit-Style Put Calendar Tent RR + BE ±10k), #60155 (Stage 4 SIG_INSIDER 200 cts Call Diagonal), and test { } JSONL / { } Pretty copy buttons!', 'warn');
+  swapScreenToDashboard('SAMPLE DATA PREVIEW (V4.2)', true);
+  showBanner('V4.2 Sample Loaded: Open #64801 (Call Calendar) and drag "Days passed" past T1 (' + exp7d + ') to watch Front Leg Auto-Settle & Detach + Ghost Tent, or inspect #60155 (SIG_INSIDER)!', 'warn');
   renderChart(); renderGexChart(); processAndRenderPositions();
 }

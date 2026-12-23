@@ -4,7 +4,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Deribit Block RFQ Quant Terminal V4.1 (Calendar RR + SIG_INSIDER + BE ±10k)</title>
+  <title>Deribit Block RFQ Quant Terminal V4.2 (True Black-76 + Multi-Expiry Auto-Settle)</title>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <link rel="stylesheet" href="src/css/base.css">
   <link rel="stylesheet" href="src/css/layout.css">
@@ -35,8 +35,7 @@
       <button id="wsToggleBtn" class="btn btn-xs" type="button" onclick="toggleLiveWebSocket()"><span id="wsDot"
           class="dot"></span> Live WS: Off</button>
       <button id="soundToggleBtn" class="btn btn-xs" type="button" onclick="toggleAudioAlert()">Chime: Off</button>
-      <button id="guideBtnTop" class="btn btn-xs btn-primary" type="button" onclick="openHelpModal()">? V3
-        Guide</button>
+      <button id="guideBtnTop" class="btn btn-xs btn-primary" type="button" onclick="openHelpModal()">? V4.2 Guide</button>
     </div>
   </div>
 
@@ -49,7 +48,7 @@
     <!-- SCREEN A: DATA INGESTION & LIVE CONNECTION -->
     <section id="uploadScreen" class="setup-wrap">
       <div class="setup-hero">
-        <h1>Deribit Block RFQ Quant Terminal V4.1</h1>
+        <h1>Deribit Block RFQ Quant Terminal V4.2</h1>
         <p>Bybit-Style Calendar Front-Expiry Tent &amp; Exact RR + Stage 4 <code>SIG_INSIDER</code> Plateau Engine.
           Features Smart BE ±$10k Payoff Framing, Breakeven &amp; Peak Canvas Markers, Per-Leg IV% Skew, PnL% Sorting,
           Dual JSONL / Pretty Copy, and Strict Whale-Side Ask/Bid USD Pricing.</p>
@@ -133,7 +132,7 @@
     <section id="dashboardScreen" class="hidden">
       <div class="dash-header">
         <div class="dash-title-wrap">
-          <h1><span id="dashTitleAsset">BTC</span> Quant Terminal V4.1</h1>
+          <h1><span id="dashTitleAsset">BTC</span> Quant Terminal V4.2</h1>
           <span id="modeBadge" class="badge badge-pos">LIVE DERIBIT</span>
           <span id="campaignSummaryBadge" class="badge badge-purple hidden">0 Split-Clip Ideas</span>
           <span id="cloudSyncBadge" class="badge badge-neutral">Standalone Mode</span>
@@ -153,7 +152,7 @@
             title="Toggle default action for Delta-Hedged Copy signals between Retail Vanilla Strangle/Straddle vs Synthetic Perp Hedge">Retail
             Vanilla DH: ON</button>
           <button class="btn btn-xs" type="button" onclick="openRiskSettingsModal()">⚙ Tier &amp; Risk Settings</button>
-          <button id="syncChainBtn" class="btn btn-emerald" type="button" onclick="syncEntireOptionChain(true)">⚡ Sync Live Ask/Bid &amp; IV</button>
+          <button id="syncChainBtn" class="btn btn-emerald" type="button" onclick="syncEntireOptionChain(true)">⚡ Sync Live Ask/Bid &amp; Forwards</button>
           <select id="autoSyncSelect" onchange="setAutoSyncInterval(this.value)">
             <option value="0">Auto-Sync: Off</option>
             <option value="15000">Auto-Sync: 15s</option>
@@ -178,7 +177,7 @@
           <div class="kpi-label">🎯 Signals &amp; Insider Radar <button class="help-tip" type="button"
               onclick="openHelpModal('tiers')">?</button></div>
           <div id="kpiCopySignals" class="kpi-val pnl-pos">0 T1 Signals</div>
-          <div id="kpiCheaperCount" class="kpi-sub">0 Insider · 0 T3 Mega · 0 Better Px</div>
+          <div id="kpiCheaperCount" class="kpi-sub">0 Insider · 0 Mega · 0 Better Px</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-label">📈 Market Regime &amp; 7d RV <button class="help-tip" type="button"
@@ -208,8 +207,8 @@
           <button class="tab-btn" data-tab="signals" type="button" onclick="setViewTab('signals')">🎯 Tier 1 Signals
             (S1–S5) <span id="tabCountSignals" class="tab-count">0</span></button>
           <button class="tab-btn" data-tab="insider" type="button" onclick="setViewTab('insider')">🕵️ SIG_INSIDER
-            <span id="tabCountInsider" class="tab-count">0</span></button>
-          <button class="tab-btn" data-tab="mega" type="button" onclick="setViewTab('mega')">🚨 Mega Whale (&ge;<span
+            (Convex) <span id="tabCountInsider" class="tab-count">0</span></button>
+          <button class="tab-btn" data-tab="mega" type="button" onclick="setViewTab('mega')">🚨 Tier 3 Mega (&ge;<span
               id="tabT3MinLbl">200</span>) <span id="tabCountMega" class="tab-count">0</span></button>
           <button class="tab-btn" data-tab="hedged" type="button" onclick="setViewTab('hedged')">🛡️ Synthetic DH Desk
             <span id="tabCountHedged" class="tab-count">0</span></button>
@@ -217,8 +216,7 @@
             <span id="tabCountCheaper" class="tab-count">0</span></button>
           <button class="tab-btn" data-tab="portfolio" type="button" onclick="setViewTab('portfolio')">⭐ Portfolio &amp;
             Caps <span id="tabCountPortfolio" class="tab-count">0</span></button>
-          <button class="tab-btn" data-tab="backtest" type="button" onclick="setViewTab('backtest')">📊 Stage 3 V3
-            Playbook</button>
+          <button class="tab-btn" data-tab="backtest" type="button" onclick="setViewTab('backtest')">📊 V4.2 Playbook</button>
         </div>
         <div style="display:flex;align-items:center;gap:8px">
           <span id="strikeFilterChip" class="badge badge-info hidden" style="cursor:pointer"
@@ -339,10 +337,28 @@
         </div>
         <div class="cmd-right">
           <select id="sortSelect" onchange="onSortSelectChange(this.value)"
-            title="Sort by JSONL fields or Quant V3 metrics">
+            title="Sort by PnL %, Unified RR, Plateau RR, Live Discount, or JSONL fields">
+            <optgroup label="Quant V4.2 Performance &amp; PnL (%)">
+              <option value="timestampMsec:-1" selected>Execution Time (Newest→Oldest)</option>
+              <option value="timestampMsec:1">Execution Time (Oldest→Newest)</option>
+              <option value="actionPnlPct:-1">My Action MTM PnL % (High→Low)</option>
+              <option value="whaleMtmPnlPct:-1">Whale Side MTM PnL % (High→Low)</option>
+              <option value="actionPnlUsd:-1">My Action MTM PnL USD (High→Low)</option>
+              <option value="whaleMtmPnlUsd:-1">Whale Side MTM PnL USD (High→Low)</option>
+              <option value="liveDiscountPct:-1">Live Entry Discount vs Whale % (Cheapest)</option>
+            </optgroup>
+            <optgroup label="Quant V4.2 RR, Calendar Tent &amp; Insider">
+              <option value="effectiveRr:-1">Unified Effective RR — Capped + Calendar Tent (High→Low)</option>
+              <option value="plateauRr:-1">Stage 4 Plateau RR — Convex Multi-Leg (High→Low)</option>
+              <option value="tentPeakUsd:-1">Max Tent / Peak Profit USD (High→Low)</option>
+              <option value="actionMaxRiskUsd:-1">Checked Max Risk USD (High→Low)</option>
+              <option value="whaleNetEntryUsd:-1">Net Option Premium Notional USD (High→Low)</option>
+              <option value="beMovePct:1">Tightest Breakeven Move % (Low→High)</option>
+              <option value="entryDte:1">Shortest Front DTE (Low→High)</option>
+              <option value="netPopPct:-1">Net Probability of Profit % (High→Low)</option>
+              <option value="avgIvSort:1">Implied Volatility % (Cheapest IV→Highest)</option>
+            </optgroup>
             <optgroup label="JSONL Raw Log Fields">
-              <option value="timestampMsec:-1">JSONL timestamp (Newest→Oldest)</option>
-              <option value="timestampMsec:1">JSONL timestamp (Oldest→Newest)</option>
               <option value="numericId:-1">JSONL id (High→Low)</option>
               <option value="amount:-1">JSONL amount / Contracts (High→Low)</option>
               <option value="totalLegQty:-1">JSONL Total Leg Volume (High→Low)</option>
@@ -352,23 +368,6 @@
               <option value="hedgeNotionalUsd:-1">JSONL hedge.amount USD (High→Low)</option>
               <option value="rfqDirCode:1">JSONL direction (BUY→SELL)</option>
               <option value="comboIdSort:1">JSONL combo_id (A→Z)</option>
-            </optgroup>
-            <optgroup label="Quant V4.1 RR, PnL (%) &amp; Edge">
-              <option value="effectiveRr:-1">Unified Effective RR — Spread + Calendar + Plateau (High→Low)</option>
-              <option value="plateauRr:-1">Stage 4 Plateau RR — Convex Multi-Leg (High→Low)</option>
-              <option value="actionRr:-1">Capped Setup / Calendar RR (High→Low)</option>
-              <option value="actionPnlPct:-1">My Action MTM PnL % (High→Low)</option>
-              <option value="whaleMtmPnlPct:-1">Whale Side MTM PnL % (High→Low)</option>
-              <option value="actionPnlUsd:-1">My Action MTM PnL USD (High→Low)</option>
-              <option value="whaleMtmPnlUsd:-1">Whale Side MTM PnL USD (High→Low)</option>
-              <option value="entryDiscountPct:-1">Live Entry Discount % — Cheaper Than Whale First</option>
-              <option value="maxPeakProfitUsd:-1">Max Tent / Peak Profit USD (High→Low)</option>
-              <option value="avgLegIv:1">Avg Implied Vol % — Cheap Vol First (Low→High)</option>
-              <option value="netPopPct:-1">Net Probability of Profit % (High→Low)</option>
-              <option value="actionMaxRiskUsd:-1">Max Risk USD (High→Low)</option>
-              <option value="whaleNetEntryUsd:-1">Net Entry USD Notional (High→Low)</option>
-              <option value="beMovePct:1">Tightest Breakeven % (Low→High)</option>
-              <option value="entryDte:1">Shortest Entry DTE (Low→High)</option>
             </optgroup>
           </select>
           <button id="sortDirBtn" class="btn btn-xs" type="button" onclick="flipSortDirection()"
@@ -413,7 +412,7 @@
   <!-- TIER, CLOUD & RISK GUARDRAIL SETTINGS MODAL -->
   <div id="riskSettingsModal" class="modal-backdrop hidden" onclick="if(event.target===this)closeRiskSettingsModal()">
     <div class="modal-card">
-      <h3>⚙ V4.1 Thresholds, SIG_INSIDER Gate &amp; Cloud Sync</h3>
+      <h3>⚙ V4.2 Thresholds, Insider Rules, Black-76 &amp; Cloud Sync</h3>
       <p style="color:var(--muted);font-size:12px;margin:0 0 12px">Matches <code>function.go</code> V4 Firestore
         <code>config/trading_settings</code>.
       </p>
@@ -426,14 +425,14 @@
             id="cfgMaxExpiryPct" type="number" min="1" max="50" step="0.5" value="6.0"></div>
         <div class="form-row"><label for="cfgMaxOpenPct">Total Concurrent Open Cap (%)</label><input id="cfgMaxOpenPct"
             type="number" min="5" max="100" step="1" value="22.0"></div>
-        <div class="form-row"><label for="cfgTier3MinCts">Mega Whale Min Contracts</label><input
+        <div class="form-row"><label for="cfgTier3MinCts">Tier 3 Mega Whale Min Contracts</label><input
             id="cfgTier3MinCts" type="number" min="10" step="10" value="200"></div>
-        <div class="form-row"><label for="cfgInsiderMinCts">SIG_INSIDER Min Contracts (DTE &le;15d)</label><input
+        <div class="form-row"><label for="cfgInsiderMinCts">SIG_INSIDER Min Contracts</label><input
             id="cfgInsiderMinCts" type="number" min="25" step="25" value="150"></div>
         <div class="form-row"><label for="cfgInsiderMaxDte">SIG_INSIDER Max Front DTE (d)</label><input
             id="cfgInsiderMaxDte" type="number" min="1" max="45" step="1" value="15"></div>
-        <div class="form-row"><label for="cfgInsiderMinRr">SIG_INSIDER Min Plateau RR (x)</label><input
-            id="cfgInsiderMinRr" type="number" min="2" max="50" step="0.5" value="6.0"></div>
+        <div class="form-row"><label for="cfgInsiderMinPlatRr">SIG_INSIDER Min Plateau RR (x)</label><input
+            id="cfgInsiderMinPlatRr" type="number" min="2" max="50" step="0.5" value="6.0"></div>
         <div class="form-row">
           <label for="cfgVanillaStyle">Retail Vanilla DH Style</label>
           <select id="cfgVanillaStyle">

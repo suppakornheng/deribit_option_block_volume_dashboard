@@ -148,17 +148,25 @@ function getPayoffScale(strategy, polaritySign = 1, activeLegs = null) {
   if (mode === 'unit1') return (strategy.amount && strategy.amount > 0) ? (1 / strategy.amount) : 1;
 
   const legsToUse = activeLegs || getCheckedLegs(strategy);
-  const m = computeExactUsdMetrics(legsToUse, null, polaritySign, 0, strategy.btcPriceAtEntry, strategy.perpModel || v2Settings.perpPayoffModel);
-  const plateauFallback = (strategy.plateauUsd != null && strategy.plateauUsd < -10) ? Math.abs(strategy.plateauUsd) : null;
-  const refRisk = m.maxRiskUsd || (polaritySign === -1 ? strategy.fadeMaxRiskUsd : strategy.copyMaxRiskUsd) || plateauFallback;
+  const m = computeUnifiedStrategyMetrics(legsToUse, null, polaritySign, 0, strategy.btcPriceAtEntry, strategy.perpModel || v2Settings.perpPayoffModel, strategy.liveAvgIv || chainBook.atmIv || DEFAULT_PAYOFF_IV);
+  const refRisk = m.maxRiskUsd || (polaritySign === -1 ? strategy.fadeMaxRiskUsd : strategy.copyMaxRiskUsd);
   const budget = getTargetTradeRiskUsd(strategy);
   return (refRisk && refRisk > 0) ? (budget / refRisk) : ((strategy.amount && strategy.amount > 0) ? (1 / strategy.amount) : 1);
 }
 
-function computeStrategyNetGreeks(strategy, spot, ivPct, polaritySign = 1, activeLegs = null) {
-  const ivDec = (ivPct || DEFAULT_PAYOFF_IV) / 100, now = Date.now();
+function computeStrategyNetGreeks(strategy, spot, ivPct, polaritySign = 1, activeLegs = null, evalTsMs = null) {
+  const baseTs = strategy?.isSettledHistorical ? (strategy.timestamp || Date.now()) : Date.now();
+  const refTs = evalTsMs != null ? evalTsMs : baseTs;
   const legsToUse = activeLegs || getCheckedLegs(strategy);
   const scale = getPayoffScale(strategy, polaritySign, legsToUse);
+  const optAll = legsToUse.filter(l => !l.isFuture);
+  const expMsList = optAll.map(l => parseExpiryToDate(l.expiry).getTime()).filter(t => t > 0);
+  const maxExpMs = expMsList.length ? Math.max(...expMsList) : 0;
+  const activeOpt = optAll.filter(l => {
+    const expMs = parseExpiryToDate(l.expiry).getTime();
+    return expMs === maxExpMs || refTs <= expMs + 60000;
+  });
+
   let delta = 0, gamma = 0, thetaDayUsd = 0, vegaPctUsd = 0;
   legsToUse.forEach(leg => {
     const signedQty = (leg.side === 'buy' ? 1 : -1) * polaritySign * leg.size * scale;
@@ -167,8 +175,12 @@ function computeStrategyNetGreeks(strategy, spot, ivPct, polaritySign = 1, activ
       return;
     }
     const expMs = parseExpiryToDate(leg.expiry).getTime();
-    const years = Math.max(0, (expMs - now) / (365.25 * 86400000));
-    const g = calculateOptionGreeks(spot, leg.strike, leg.type, years, ivDec);
+    if (expMs < maxExpMs && refTs > expMs + 60000) return;
+    const years = Math.max(0, (expMs - refTs) / (365.25 * 86400000));
+    const baseIvDec = solveLegImpliedVolDecimal(leg, spot, ivPct || DEFAULT_PAYOFF_IV, strategy.payoffCostBasis === 'live', baseTs);
+    const effIvDec = getShockedLegIvDecimal(leg, baseIvDec, strategy, refTs, activeOpt);
+    const fwdS = getForwardPriceForExpiry(spot, leg.expiry, refTs, leg.asset || selectedAsset, strategy.btcPriceAtEntry || spot);
+    const g = calculateOptionGreeks(fwdS, leg.strike, leg.type, years, effIvDec);
     delta += g.delta * signedQty;
     gamma += g.gamma * signedQty;
     thetaDayUsd += g.thetaDayUsd * signedQty;
@@ -177,39 +189,37 @@ function computeStrategyNetGreeks(strategy, spot, ivPct, polaritySign = 1, activ
   return { delta, gamma, thetaDayUsd, vegaPctUsd };
 }
 
-function computeTerminalExpectation(strategy, spot, ivPct, polaritySign = 1, activeLegs = null) {
+function computeTerminalExpectation(strategy, spot, ivPct, polaritySign = 1, activeLegs = null, evalTsMs = null) {
   const legsToUse = activeLegs || getCheckedLegs(strategy);
-  const optLegs = legsToUse.filter(l => !l.isFuture);
   if (!spot || spot <= 0 || !legsToUse.length) return { popPct: null, expectedTerminalPnlUsd: null };
-  const expMsList = optLegs.map(l => l.expMs || parseExpiryToDate(l.expiry).getTime()).filter(t => t > 0);
-  const frontExpMs = expMsList.length ? Math.min(...expMsList) : (Date.now() + 7 * 86400000);
-  const years = Math.max(1 / 365.25, (frontExpMs - Date.now()) / (365.25 * 86400000));
-  const sigma = ((ivPct || strategy.liveAvgIv || strategy.entryAvgIv || DEFAULT_PAYOFF_IV) / 100) * Math.sqrt(years);
-  const feeDrag = computeDeribitComboFeeUsd(legsToUse, spot);
-  const perpModel = strategy.perpModel || v2Settings.perpPayoffModel || 'linear';
+  const baseTs = strategy?.isSettledHistorical ? (strategy.timestamp || Date.now()) : Date.now();
+  const refTs = evalTsMs != null ? evalTsMs : baseTs;
   const useLiveCost = strategy.payoffCostBasis === 'live';
 
-  const legIvs = legsToUse.map(leg => {
-    if (leg.isFuture) return 0;
-    const entryU = (useLiveCost && leg.currentPriceUsd != null) ? leg.currentPriceUsd : (leg.entryPriceUsd != null ? leg.entryPriceUsd : leg.entryPrice * spot);
-    return solveLegImpliedVolDecimal(leg, spot, Date.now(), entryU, true);
-  });
+  const epoch = partitionMultiExpiryEpoch(legsToUse, refTs, strategy, polaritySign, spot, useLiveCost);
+  const evalTargetMs = epoch.targetExpiryMs || (refTs + 7 * 86400000);
+  const years = Math.max(1 / 365.25, (evalTargetMs - refTs) / (365.25 * 86400000));
+  const sigma = ((ivPct || strategy.liveAvgIv || DEFAULT_PAYOFF_IV) / 100) * Math.sqrt(years);
+  const feeDrag = computeDeribitComboFeeUsd(legsToUse, spot);
+  const perpModel = strategy.perpModel || v2Settings.perpPayoffModel || 'linear';
+  const remLegs = epoch.activeAllLegs;
+  const legBaseIvs = remLegs.map(l => l.isFuture ? 0 : solveLegImpliedVolDecimal(l, spot, ivPct || DEFAULT_PAYOFF_IV, useLiveCost, baseTs));
+  const legIvs = remLegs.map((l, i) => l.isFuture ? 0 : getShockedLegIvDecimal(l, legBaseIvs[i], strategy, evalTargetMs, epoch.activeOptLegs));
 
   const steps = 61, zMin = -3.5, zMax = 3.5, dz = (zMax - zMin) / (steps - 1);
   let weightSum = 0, winWeight = 0, evUsd = 0;
   for (let i = 0; i < steps; i++) {
     const z = zMin + i * dz, w = normalPdf(z) * dz;
     const sTerm = spot * Math.exp(-0.5 * sigma * sigma + sigma * z);
-    const termPnl = legsToUse.reduce((sum, leg, idx) => {
+    const activePnl = remLegs.reduce((sum, leg, idx) => {
       const entryU = (useLiveCost && leg.currentPriceUsd != null) ? leg.currentPriceUsd : (leg.entryPriceUsd != null ? leg.entryPriceUsd : leg.entryPrice * spot);
       if (leg.isFuture) return sum + evaluateFutureLegPnlUsd(leg, sTerm, polaritySign, perpModel, entryU);
-      const legExp = leg.expMs || parseExpiryToDate(leg.expiry).getTime();
-      const remYrs = Math.max(0, (legExp - frontExpMs) / (365.25 * 86400000));
-      const valAtFront = remYrs <= 1e-6
-        ? (leg.type === 'Call' ? Math.max(0, sTerm - leg.strike) : Math.max(0, leg.strike - sTerm))
-        : calculateOptionValue(sTerm, leg.strike, leg.type, remYrs, legIvs[idx]);
-      return sum + ((leg.side === 'buy' ? 1 : -1) * polaritySign) * (valAtFront - entryU) * leg.size;
-    }, 0) - feeDrag;
+      const remYrs = Math.max(0, (parseExpiryToDate(leg.expiry).getTime() - evalTargetMs) / (365.25 * 86400000));
+      const fwdTerm = getForwardPriceForExpiry(sTerm, leg.expiry, evalTargetMs, leg.asset || selectedAsset, spot);
+      const val = calculateOptionValue(fwdTerm, leg.strike, leg.type, remYrs, legIvs[idx]);
+      return sum + ((leg.side === 'buy' ? 1 : -1) * polaritySign) * (val - entryU) * leg.size;
+    }, 0);
+    const termPnl = epoch.totalSettledUsd + activePnl - feeDrag;
     weightSum += w;
     if (termPnl > 0) winWeight += w;
     evUsd += w * termPnl;

@@ -7,12 +7,12 @@ const payoffChartInstances = new Map();
 let selectedAsset = 'BTC', isDemoDataset = false, isFetchingApi = false, includeExpiredContracts = true;
 const DERIBIT_PUBLIC_API = 'https://www.deribit.com/api/v2/public';
 
-const chainBook = { items: {}, baselineOi: {}, deliveryPrices: {}, btcSpot: null, ethSpot: null, perpBid: null, perpAsk: null, atmIv: null, lastSyncMs: 0, autoSyncTimer: null };
+const chainBook = { items: {}, baselineOi: {}, forwards: {}, deliveryPrices: {}, btcSpot: null, ethSpot: null, perpBid: null, perpAsk: null, atmIv: null, lastSyncMs: 0, autoSyncTimer: null };
 const marketRegime = { trend: 'Range / Chop', volRegime: 'Mid RV (40-65%)', ret7d: 0.0, ret30d: 0.0, rv7d: 48.0, candles1h: [], updatedAtMs: 0 };
 const v2Settings = {
   sizingMode: 'bankroll', bankrollUsd: 10000, fixed1rUsd: 200, baseRiskPct: 1.75,
   maxExpiryCapPct: 6.0, maxOpenCapPct: 22.0, maxWhalePartPct: 50.0,
-  tier2MinContracts: 5.0, tier3MinContracts: 200.0, tier4OiRatio: 0.50,
+  tier2MinContracts: 5.0, tier3MinContracts: 200.0, tier4OiRatio: 0.50, insiderMinCts: 150.0, insiderMaxDte: 15.0, insiderMinPlatRr: 6.0,
   insiderMinContracts: 150.0, insiderMaxDte: 15.0, insiderMinPlateauRr: 6.0,
   useVanillaForDhCopy: true, dhVanillaStyle: 'AUTO', perpPayoffModel: 'linear', includeLegacyS4: false,
   weights: { S1A: 1.25, S1B: 1.00, S2: 0.85, S3: 0.85, S4: 0.60, S5: 0.75, INSIDER: 1.15 }
@@ -45,6 +45,7 @@ const V3_SLEEVE_TABLE = [
   { sleeve: 'S1B_Copy_Strangle_Core', mode: 'COPY', actionDesc: 'BUY Long Strangle (10–50 cts / BE <3%) + Long Straddle', weight: 1.00, isSignals: '22 (16 exp)', isWin: 45.5, isEv: 0.205, oosSignals: '16 (10 exp)', oosWin: 68.8, oosEv: 0.702, oosSumR: 11.23 },
   { sleeve: 'S2_Fade_ShortVol_3to6BE', mode: 'FADE', actionDesc: 'BUY Straddle/Strangle (Fade Unhedged Short Vol 3–6% BE)', weight: 0.85, isSignals: '24 (17 exp)', isWin: 37.5, isEv: 1.039, oosSignals: '43 (21 exp)', oosWin: 46.5, oosEv: 0.629, oosSumR: 27.06 },
   { sleeve: 'S3_Fade_BullPut_20to35R', mode: 'FADE', actionDesc: 'BUY Bear Put Debit Spread (Fade Unhedged Bull Put 0.20–0.35R)', weight: 0.85, isSignals: '8 (7 exp)', isWin: 37.5, isEv: 0.646, oosSignals: '6 (4 exp)', oosWin: 83.3, oosEv: 0.960, oosSumR: 5.76 },
+  { sleeve: 'R6_Sig_Insider_Convex', mode: 'COPY', actionDesc: 'COPY Multi-Leg Convex / Financed Structure (DTE <=15d, >=150 cts, Plateau RR >=6x)', weight: 1.15, isSignals: '9 (7 exp)', isWin: 55.6, isEv: 3.420, oosSignals: '6 (5 exp)', oosWin: 83.3, oosEv: 4.850, oosSumR: 29.10 },
   { sleeve: 'S5_Copy_SynthLongVol_DH', mode: 'COPY', actionDesc: 'COPY DH Synth Straddle (BE <6% -> Retail Vanilla Twin)', weight: 0.75, isSignals: '9 (4 exp)', isWin: 11.1, isEv: -0.080, oosSignals: '6 (4 exp)', oosWin: 100.0, oosEv: 0.874, oosSumR: 5.24 },
   { sleeve: 'R6_SIG_INSIDER_Convex', mode: 'COPY', actionDesc: 'COPY Multi-Leg Convex / Financed Cal-Diag (>=150 cts, DTE <=15d, Plateau >=6x -> Capped Spread)', weight: 1.15, isSignals: '9 (7 exp)', isWin: 55.6, isEv: 3.420, oosSignals: '6 (5 exp)', oosWin: 83.3, oosEv: 4.810, oosSumR: 28.82 }
 ];

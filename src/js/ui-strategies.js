@@ -1,4 +1,4 @@
-// Cap state, filtering/sorting, V4 strategy cards renderer, pagination & drawer shell
+// Cap state, filtering/sorting, V4.2 strategy cards renderer, pagination & drawer shell
 
 function getPortfolioCapState() {
   const bankroll = Math.max(500, v2Settings.bankrollUsd);
@@ -29,10 +29,10 @@ function getFilteredStrategies() {
     if (sleeveSubFilter === 'COPY') list = list.filter(s => s.mode === 'COPY');
     else if (sleeveSubFilter === 'FADE') list = list.filter(s => s.mode === 'FADE');
     else if (sleeveSubFilter !== 'ALL') list = list.filter(s => s.sleeve === sleeveSubFilter);
+  } else if (currentViewTab === 'insider') {
+    list = list.filter(s => s.isInsider);
   } else if (currentViewTab === 'mega') {
     list = list.filter(s => s.isTier3Mega);
-  } else if (currentViewTab === 'insider' || currentViewTab === 'tape') {
-    list = list.filter(s => s.isInsider);
   } else if (currentViewTab === 'hedged') {
     list = list.filter(s => s.hasHedge);
   } else if (currentViewTab === 'cheaper') {
@@ -44,7 +44,7 @@ function getFilteredStrategies() {
   if (sessFilter !== 'All') list = list.filter(s => s.sessionTag === sessFilter);
   if (sizeFilter !== 'All') list = list.filter(s => s.sizeBucket === sizeFilter);
   if (selectedStrikeFilter != null) list = list.filter(s => s.legs.some(l => l.strike === selectedStrikeFilter));
-  if (minRisk > 0) list = list.filter(s => (s.actionMaxRiskUsd || s.copyMaxRiskUsd || Math.abs(s.plateauUsd || 0) || 0) >= minRisk);
+  if (minRisk > 0) list = list.filter(s => (s.actionMaxRiskUsd || s.copyMaxRiskUsd || 0) >= minRisk);
 
   if (dateFilterFrom || dateFilterTo) {
     const startMs = dateFilterFrom ? Date.parse(dateFilterFrom + 'T00:00:00+07:00') : null;
@@ -55,7 +55,7 @@ function getFilteredStrategies() {
     list = list.filter(s => {
       if (s.id.toLowerCase().includes(q) || s.comboId.toLowerCase().includes(q) || s.strategyName.toLowerCase().includes(q) || s.actionStructure.toLowerCase().includes(q)) return true;
       if (s.sleeve && s.sleeve.toLowerCase().includes(q)) return true;
-      if (s.isInsider && ('sig_insider'.includes(q) || 'insider'.includes(q) || (s.retailSpreadText || '').toLowerCase().includes(q))) return true;
+      if (s.isInsider && ('sig_insider'.includes(q) || 'insider'.includes(q) || 'plateau'.includes(q))) return true;
       return s.legs.some(l => l.instrument.toLowerCase().includes(q) || String(l.strike).includes(q) || l.expiry.toLowerCase().includes(q));
     });
   }
@@ -66,6 +66,7 @@ function getFilteredStrategies() {
     const fallback = dir === 1 ? Infinity : -Infinity;
     const va = a[by] == null || Number.isNaN(a[by]) ? fallback : (a[by] === Infinity ? 1e12 : a[by]);
     const vb = b[by] == null || Number.isNaN(b[by]) ? fallback : (b[by] === Infinity ? 1e12 : b[by]);
+    if (va === vb) return (b.timestampMsec - a.timestampMsec);
     return (va - vb) * dir;
   });
   return list;
@@ -93,7 +94,6 @@ function renderStrategiesTable() {
 
   visible.forEach(strategy => {
     const cheaper = isCheaperThanWhale(strategy), isFade = strategy.mode === 'FADE', pol = strategy.polaritySign || 1;
-    const isInsiderOnly = Boolean(strategy.isInsider && strategy.sleeve === 'INSIDER');
     const card = document.createElement('div');
     card.className = 'strategy-card'
       + (strategy.isInsider ? ' is-insider-signal' : (strategy.isSignal ? (isFade ? ' is-fade-signal' : ' is-copy-signal') : ''))
@@ -104,50 +104,62 @@ function renderStrategiesTable() {
     const expUsedUsd = capState.byExpiry[strategy.primaryExpiryKey] || 0;
     const remExpUsd = Math.max(0, capState.maxExpUsd - expUsedUsd);
     const remOpenUsd = Math.max(0, capState.maxOpenUsd - capState.totalOpenUsd);
-    const clampedRiskUsd = strategy.isSignal ? Math.min(desiredRiskUsd, remExpUsd, remOpenUsd) : desiredRiskUsd;
-    const isCapFull = strategy.isSignal && clampedRiskUsd < 25;
+    const isActionable = strategy.isSignal || strategy.isInsider;
+    const clampedRiskUsd = isActionable ? Math.min(desiredRiskUsd, remExpUsd, remOpenUsd) : desiredRiskUsd;
+    const isCapFull = isActionable && clampedRiskUsd < 25;
     const effectiveBudgetUsd = isCapFull ? 0 : clampedRiskUsd;
-    const refBasisForScale = strategy.actionMaxRiskUsd > 0 ? strategy.actionMaxRiskUsd : (strategy.plateauUsd < -10 ? Math.abs(strategy.plateauUsd) : 0);
-    const scale = refBasisForScale > 0 ? (effectiveBudgetUsd / refBasisForScale) : 0;
+    const scale = (strategy.actionMaxRiskUsd && strategy.actionMaxRiskUsd > 0) ? (effectiveBudgetUsd / strategy.actionMaxRiskUsd) : 0;
 
+    // Top Signal / SIG_INSIDER Banner
     let bannerHtml = '';
-    if (strategy.isSignal) {
-      const modeCls = isInsiderOnly ? 'insider-mode' : (isFade ? 'fade-mode' : 'copy-mode');
-      const icon = isInsiderOnly ? '🕵️ SIG_INSIDER (CONVEX MULTI-LEG)' : (isFade ? '🔄 INVERSE-COPY (FADE)' : '🟢 COPY SIGNAL');
-      const capWarn = isCapFull ? '<span class="badge badge-neg">🛑 CAP FULL — WATCH ONLY</span>' : '';
-      const prChip = strategy.plateauRr != null ? '<span class="badge badge-insider">Plateau ' + formatNumber(strategy.plateauRr, 1) + 'x</span>' : '';
+    const capWarn = isCapFull ? '<span class="badge badge-neg">\u{1F6D1} CAP FULL — WATCH ONLY</span>' : '';
+    if (strategy.isInsider) {
+      const pTxt = strategy.plateauRr === Infinity ? 'Credit-Financed (\u221E)' : (strategy.plateauRr != null ? formatNumber(strategy.plateauRr, 1) + 'x Plateau RR' : 'Convex Insider');
+      const retailSpreadNote = strategy.retailInsiderSpread
+        ? ' \u00B7 <span style="color:#fff">Small-Acct Spread Guard: ' + strategy.retailInsiderSpread + '</span>'
+        : '';
+      const preSettleNote = strategy.isMultiExpiry
+        ? '<span class="badge badge-warn">\u23F0 Close Front @ 14:30 ICT (' + (strategy.frontExpiry || '') + ')</span>'
+        : '';
+      bannerHtml = '<div class="action-translation-banner insider-mode">' +
+        '<div><strong>\u{1F525} SIG_INSIDER [' + pTxt + ' \u00B7 ' + formatNumber(strategy.amount, 0) + ' cts]</strong>: Whale Printed <u>' + strategy.strategyName + '</u>' + retailSpreadNote + '</div>' +
+        '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' + preSettleNote + '<span class="num" style="font-size:11.5px">Stage 4 OOS: 83.3% WR (PF 28.82)</span>' + capWarn + '</div>' +
+        '</div>';
+    } else if (strategy.isSignal) {
+      const modeCls = isFade ? 'fade-mode' : 'copy-mode';
+      const icon = isFade ? '\u{1F504} INVERSE-COPY (FADE)' : '\u{1F7E2} COPY SIGNAL';
       bannerHtml = '<div class="action-translation-banner ' + modeCls + '">' +
-        '<div><strong>' + icon + ' [' + strategy.sleeve + ' · ' + formatNumber(strategy.convictionWeight, 2) + 'x]</strong>: Whale Printed <u>' + strategy.strategyName + '</u> &rarr; <strong>YOUR ACTION: ' + strategy.actionStructure + '</strong></div>' +
-        '<div style="display:flex;align-items:center;gap:6px">' + prChip + '<span class="num" style="font-size:11.5px">OOS EV: +' + formatNumber(strategy.sleeveExpectedR, 2) + 'R (' + formatNumber(strategy.sleeveOosWinPct, 1) + '% WR)</span>' + capWarn + '</div>' +
+        '<div><strong>' + icon + ' [' + strategy.sleeve + ' \u00B7 ' + formatNumber(strategy.convictionWeight, 2) + 'x]</strong>: Whale Printed <u>' + strategy.strategyName + '</u> &rarr; <strong>YOUR ACTION: ' + strategy.actionStructure + '</strong></div>' +
+        '<div style="display:flex;align-items:center;gap:6px"><span class="num" style="font-size:11.5px">OOS EV: +' + formatNumber(strategy.sleeveExpectedR, 2) + 'R (' + formatNumber(strategy.sleeveOosWinPct, 1) + '% WR)</span>' + capWarn + '</div>' +
         '</div>';
     }
 
+    // V4.2 Radar Strip (Replaces noisy delayed T4 dOI with Stage 4 Plateau / Tent Convexity Radar)
     const t1Html = strategy.isSignal
-      ? '<span class="badge ' + (isInsiderOnly ? 'badge-insider' : (isFade ? 'badge-cyan' : 'badge-pos')) + '">T1: ' + strategy.sleeveFull + ' (' + formatNumber(strategy.convictionWeight, 2) + 'x)</span>'
+      ? '<span class="badge ' + (isFade ? 'badge-cyan' : 'badge-pos') + '">T1: ' + strategy.sleeveFull + ' (' + formatNumber(strategy.convictionWeight, 2) + 'x)</span>'
       : '<span class="badge badge-neutral">T1: Watch Only</span>';
+    const insiderChipHtml = strategy.isInsider
+      ? '<span class="badge badge-warn">\u{1F575}\uFE0F SIG_INSIDER (' + (strategy.plateauRr === Infinity ? 'Credit \u221E' : formatNumber(strategy.plateauRr, 1) + 'x Plateau') + ')</span>'
+      : (strategy.plateauRr != null && strategy.plateauRr >= 2.0 ? '<span class="badge badge-info">Plateau RR: ' + formatNumber(strategy.plateauRr, 1) + 'x</span>' : '');
     const t2Html =
-      '<span class="badge ' + strategy.t2SizeCls + '">T2.1: ' + strategy.sizeBucket + ' · ' + strategy.t2SizeHint + '</span>' +
+      '<span class="badge ' + strategy.t2SizeCls + '">T2.1: ' + strategy.sizeBucket + ' \u00B7 ' + strategy.t2SizeHint + '</span>' +
       '<span class="badge ' + strategy.t2SessCls + '">T2.2: ' + strategy.t2SessTxt + '</span>' +
       '<span class="badge ' + strategy.t2BurstCls + '">T2.3: ' + strategy.t2BurstTxt + '</span>';
     const t3Html = strategy.isTier3Mega
-      ? '<span class="badge badge-warn">🚨 T3 Mega (' + formatNumber(strategy.amount, 1) + ' cts)</span>'
-      : '<span class="badge badge-neutral">T3: ' + formatNumber(strategy.amount, 1) + '/' + formatNumber(v2Settings.tier3MinContracts, 0) + ' cts</span>';
-    let convexHtml = '';
-    if (strategy.isInsider) {
-      convexHtml = '<span class="badge badge-insider">🕵️ SIG_INSIDER · Plateau ' + formatNumber(strategy.plateauRr || 0, 1) + 'x · ⏰ Close 14:30 ICT</span>';
-    } else if (strategy.isFrontExpiryMetric && strategy.actionHasCappedRr && strategy.actionRr != null) {
-      convexHtml = '<span class="badge badge-pos">⛺ Calendar Tent ' + formatNumber(strategy.actionRr, 2) + 'R (Peak ' + fmtUsd(strategy.actionMaxRewardUsd, 0) + ')</span>';
-    } else if (strategy.plateauRr != null && strategy.plateauRr >= 2.0) {
-      convexHtml = '<span class="badge badge-info">📐 Plateau ' + formatNumber(strategy.plateauRr, 1) + 'x</span>';
-    }
+      ? '<span class="badge badge-warn">\u{1F6A8} T3 Mega (' + formatNumber(strategy.amount, 1) + ' cts)</span>'
+      : '';
 
-    const tierStripHtml = '<div class="tier-strip"><span class="tier-lbl">V4.1 Radar:</span>' + t1Html + t2Html + t3Html + convexHtml + '</div>';
+    const tierStripHtml = '<div class="tier-strip"><span class="tier-lbl">V4.2 Radar:</span>' + t1Html + insiderChipHtml + t2Html + t3Html + '</div>';
 
     const extraBadges = [];
-    if (strategy.hasHedge) extraBadges.push('<span class="badge badge-purple">🛡️ Synthetic DH (' + strategy.baseOptStrategy + ' + Perp)</span>');
-    if (strategy.promotedByClips) extraBadges.push('<span class="badge badge-purple">🚀 Promoted Split-Clip</span>');
-    if (cheaper) extraBadges.push('<span class="badge badge-cyan">💎 Better Ask/Bid Now</span>');
-    if (strategy.isSettledHistorical) extraBadges.push('<span class="badge badge-neutral">🏁 Settled 08:00 UTC</span>');
+    if (strategy.hasHedge) extraBadges.push('<span class="badge badge-purple">\u{1F6E1}\uFE0F Synthetic DH (' + strategy.baseOptStrategy + ' + Perp)</span>');
+    if (strategy.isMultiExpiry) {
+      const dteSpan = formatNumber(strategy.entryDte, 1) + 'd\u2192' + formatNumber(strategy.backEntryDte || strategy.entryDte, 1) + 'd';
+      extraBadges.push('<span class="badge badge-info">\u{1F4C5} Term: ' + dteSpan + '</span>');
+    }
+    if (strategy.promotedByClips) extraBadges.push('<span class="badge badge-purple">\u{1F680} Promoted Split-Clip</span>');
+    if (cheaper) extraBadges.push('<span class="badge badge-cyan">\u{1F48E} Better Ask/Bid Now</span>');
+    if (strategy.isSettledHistorical) extraBadges.push('<span class="badge badge-neutral">\u{1F3C1} Settled 08:00 UTC</span>');
 
     const checkedCount = strategy.legs.filter(l => l.checked !== false).length;
     const allChecked = checkedCount === strategy.legs.length;
@@ -176,16 +188,16 @@ function renderStrategiesTable() {
         nowNativeStr = '<span style="color:var(--muted);font-size:10.5px">' + l.quoteSideUsed + '</span>';
       }
 
-      const ivCell = l.isFuture
+      const ivFwdCell = l.isFuture
         ? '<span style="color:var(--muted)">Hedge</span>'
         : (l.markIv != null
-          ? '<span style="color:#d6dde6">' + formatNumber(l.markIv, 1) + '%</span>'
-          : (l.entryIvPct != null ? '<span style="color:var(--muted)" title="Implied Vol solved from Whale Entry Fill">' + formatNumber(l.entryIvPct, 1) + '%</span>' : '-'));
+          ? formatNumber(l.markIv, 1) + '%' + (l.forwardPrice ? ' <span style="color:var(--muted);font-size:10px">F:' + formatNumber(l.forwardPrice / 1000, 1) + 'k</span>' : '')
+          : '-');
 
-      const legPnlVal = strategy.isSignal ? l.actionPnlUsd : l.pnlUsd;
+      const legPnlVal = (strategy.isSignal || strategy.isInsider) ? l.actionPnlUsd : l.pnlUsd;
       const legBasisUsd = l.isFuture ? (l.usdNotional || l.size * (l.entryPriceUsd || 1)) : ((l.entryPriceUsd || 0) * l.size);
       const pnlCls = legPnlVal == null ? '' : (legPnlVal >= 0 ? 'pnl-pos' : 'pnl-neg');
-      const whaleQtyTxt = l.isFuture ? formatNumber(l.size, 2) + ' BTC (' + fmtUsd(l.usdNotional, 0) + ')' : formatNumber(l.size, 1);
+      const whaleQtyTxt = l.isFuture ? formatNumber(l.size, 2) + ' ' + l.asset + ' (' + fmtUsd(l.usdNotional, 0) + ')' : formatNumber(l.size, 1);
 
       return '<tr class="' + (!isChk ? 'leg-unchecked ' : '') + (l.isFuture ? 'hedge-leg-row' : '') + '">' +
         '<td class="chk-col"><input type="checkbox" ' + (isChk ? 'checked' : '') + ' onchange="toggleLegCheckbox(\'' + strategy.id + '\',' + legIdx + ',this.checked)" title="Include/exclude this leg in Payoff &amp; Risk"></td>' +
@@ -200,38 +212,28 @@ function renderStrategiesTable() {
         '<td class="num-col" style="font-weight:600">' + entryUsdStr + '</td>' +
         '<td class="num-col">' + nowNativeStr + '</td>' +
         '<td class="num-col" style="font-weight:600">' + nowUsdStr + '</td>' +
-        '<td class="num-col">' + ivCell + '</td>' +
+        '<td class="num-col">' + ivFwdCell + '</td>' +
         '<td class="num-col ' + pnlCls + '">' + (legPnlVal != null ? formatUsdWithPct(legPnlVal, legBasisUsd, 0) : '-') + '</td>' +
         '</tr>';
     }).join('');
 
     const timeInfo = formatTimestampWithSession(strategy.timestamp);
-
-    let fillRrStr = '-';
-    if (strategy.actionRr === Infinity) {
-      fillRrStr = strategy.beMovePct != null ? 'BE ±' + formatNumber(strategy.beMovePct, 2) + '%' : '∞ Upside';
-    } else if (strategy.actionRr != null) {
-      fillRrStr = formatNumber(strategy.actionRr, 2) + 'R' + (strategy.isFrontExpiryMetric ? ' (Tent)' : '');
-    } else if (strategy.plateauRr != null) {
-      fillRrStr = '<span style="color:#f3c372">Plateau ' + formatNumber(strategy.plateauRr, 1) + 'x</span>';
-    } else if (strategy.actionMaxRiskUsd == null) {
-      fillRrStr = 'Uncapped';
-    }
+    const rrSuffix = strategy.isMultiExpiry ? 'R (Tent)' : 'R';
+    const fillRrStr = strategy.actionRr === Infinity
+      ? (strategy.beMovePct != null ? 'BE \u00B1' + formatNumber(strategy.beMovePct, 2) + '%' : '\u221E Upside')
+      : (strategy.actionRr != null ? formatNumber(strategy.actionRr, 2) + rrSuffix : (strategy.actionMaxRiskUsd == null ? 'Uncapped' : '-'));
 
     let liveBookHtml = '<span style="color:var(--muted)">Sync Ask/Bid</span>';
     if (strategy.isSettledHistorical) liveBookHtml = '<span style="color:var(--ink-secondary)">08:00 UTC Settled</span>';
     else if (strategy.rrSlipPct != null) {
       const slip = strategy.rrSlipPct;
       const cls = slip <= 5 ? 'pnl-pos' : (slip <= 15 ? 'pnl-warn' : 'pnl-neg');
-      const lTxt = strategy.liveActionRr === Infinity ? (strategy.liveBeMovePct != null ? 'BE ±' + formatNumber(strategy.liveBeMovePct, 2) + '%' : '∞') : (strategy.liveActionRr != null ? formatNumber(strategy.liveActionRr, 2) + 'R' : '');
+      const lTxt = strategy.liveActionRr === Infinity ? (strategy.liveBeMovePct != null ? 'BE \u00B1' + formatNumber(strategy.liveBeMovePct, 2) + '%' : '\u221E') : (strategy.liveActionRr != null ? formatNumber(strategy.liveActionRr, 2) + 'R' : '');
       liveBookHtml = '<span class="' + cls + '">' + lTxt + ' (' + (slip >= 0 ? '+' : '') + formatNumber(slip, 0) + '% vs Whale)</span>';
-    } else if (strategy.peakProfitUsd != null && strategy.actionRr == null) {
-      liveBookHtml = '<span style="color:var(--ink-secondary)">Peak +' + fmtUsd(strategy.peakProfitUsd, 0) + ' @ ' + fmtUsd(strategy.peakSpot, 0) + '</span>';
     }
 
-    const minDenomFloor = Math.max(100, (strategy.amount || 1) * (selectedAsset === 'ETH' ? 5 : 25));
-    const whaleBasis = strategy.copyMaxRiskUsd > 0 ? strategy.copyMaxRiskUsd : Math.max(Math.abs(strategy.plateauUsd || 0), strategy.whaleNetEntryUsd || 0, minDenomFloor);
-    const actionBasis = strategy.actionMaxRiskUsd > 0 ? strategy.actionMaxRiskUsd : Math.max(Math.abs(strategy.plateauUsd || 0), strategy.whaleNetEntryUsd || 0, minDenomFloor);
+    const whaleBasis = strategy.copyMaxRiskUsd > 0 ? strategy.copyMaxRiskUsd : strategy.whaleNetEntryUsd;
+    const actionBasis = strategy.actionMaxRiskUsd > 0 ? strategy.actionMaxRiskUsd : strategy.whaleNetEntryUsd;
     const whaleMtmStr = strategy.whaleMtmPnlUsd != null ? formatUsdWithPct(strategy.whaleMtmPnlUsd, whaleBasis, 0) : '-';
     const myActionMtmStr = strategy.actionPnlUsd != null ? formatUsdWithPct(strategy.actionPnlUsd, actionBasis, 0) : '-';
     const whaleCls = strategy.whaleMtmPnlUsd == null ? '' : (strategy.whaleMtmPnlUsd >= 0 ? 'pnl-pos' : 'pnl-neg');
@@ -241,51 +243,51 @@ function renderStrategiesTable() {
       : (strategy.isSettledHistorical ? 'Realized Delivery' : strategy.pricedLegCount + '/' + strategy.legs.length + ' live Ask/Bid');
 
     const isAlreadyCopied = activeCopies.some(c => c.strategyId === strategy.id);
-    const subStructHtml = strategy.subStructures?.length ? '<div style="font-size:11px;color:var(--ink-secondary);margin-bottom:5px">' + strategy.subStructures.map(b => b.expiry + ': ' + b.structure).join(' · ') + '</div>' : '';
-    const beLine = strategy.breakevens?.length ? '<span style="color:var(--ink-secondary);font-size:11.5px" class="num">· Checked BE: <strong>' + strategy.breakevens.map(b => fmtUsd(b, 0)).join(' / ') + '</strong>' + (strategy.beMovePct != null ? ' (±' + formatNumber(strategy.beMovePct, 2) + '%)' : '') + '</span>' : '';
-    const peakLine = (strategy.maxPeakProfitUsd != null && strategy.peakSpot != null)
-      ? '<span style="color:#4cc394;font-size:11.5px" class="num">· Tent Peak: <strong>+' + fmtUsd(strategy.maxPeakProfitUsd, 0) + '</strong> @ ' + fmtUsd(strategy.peakSpot, 0) + '</span>'
+    const subStructHtml = strategy.subStructures?.length ? '<div style="font-size:11px;color:var(--ink-secondary);margin-bottom:5px">' + strategy.subStructures.map(b => b.expiry + ': ' + b.structure).join(' \u00B7 ') + '</div>' : '';
+    const beLine = strategy.breakevens?.length ? '<span style="color:var(--ink-secondary);font-size:11.5px" class="num">\u00B7 Checked BE: <strong>' + strategy.breakevens.map(b => fmtUsd(b, 0)).join(' / ') + '</strong>' + (strategy.beMovePct != null ? ' (\u00B1' + formatNumber(strategy.beMovePct, 2) + '%)' : '') + '</span>' : '';
+    const peakLine = strategy.maxTentProfitUsd > 0
+      ? '<span style="color:#4cc394;font-size:11.5px" class="num">\u00B7 Tent Peak: <strong>+' + fmtUsd(strategy.maxTentProfitUsd, 0) + '</strong>' + (strategy.peakSpot ? ' @ ' + fmtUsd(strategy.peakSpot, 0) : '') + '</span>'
       : '';
     const twinHint = (strategy.hasHedge && strategy.retailTwin)
-      ? '<span style="color:#b392eb;font-size:11.5px" class="num">· Vanilla Twin: <strong>' + strategy.retailTwin.label + '</strong> (~' + fmtUsd(strategy.retailTwin.unitCostUsd, 0) + '/1.0 unit)</span>'
+      ? '<span style="color:#b392eb;font-size:11.5px" class="num">\u00B7 Vanilla Twin: <strong>' + strategy.retailTwin.label + '</strong> (~' + fmtUsd(strategy.retailTwin.unitCostUsd, 0) + '/1.0 unit)</span>'
       : '';
-
-    const riskDispStr = strategy.actionMaxRiskUsd != null
-      ? fmtUsd(strategy.actionMaxRiskUsd, 0)
-      : (strategy.plateauUsd != null && strategy.plateauUsd < -1 ? 'Flat ' + fmtUsd(Math.abs(strategy.plateauUsd), 0) + ' (Tail ∞)' : 'Uncapped');
 
     card.id = 'card_' + strategy.id;
     const quickPinBtns = strategy.hasHedge
-      ? '<button class="btn btn-xs btn-purple" type="button" onclick="openMarkCopiedModal(\'' + strategy.id + '\', \'vanilla\')">📌 Pin Vanilla</button>' +
-        '<button class="btn btn-xs" type="button" onclick="openMarkCopiedModal(\'' + strategy.id + '\', \'normal\')">📌 Pin Normal DH</button>'
-      : '<button class="btn btn-xs ' + (isAlreadyCopied ? 'btn-emerald' : '') + '" type="button" onclick="openMarkCopiedModal(\'' + strategy.id + '\')">' + (isAlreadyCopied ? '✓ In Portfolio' : '📌 Pin Portfolio') + '</button>';
+      ? '<button class="btn btn-xs btn-purple" type="button" onclick="openMarkCopiedModal(\'' + strategy.id + '\', \'vanilla\')">\u{1F4CC} Pin Vanilla</button>' +
+      '<button class="btn btn-xs" type="button" onclick="openMarkCopiedModal(\'' + strategy.id + '\', \'normal\')">\u{1F4CC} Pin Normal DH</button>'
+      : '<button class="btn btn-xs ' + (isAlreadyCopied ? 'btn-emerald' : '') + '" type="button" onclick="openMarkCopiedModal(\'' + strategy.id + '\')">' + (isAlreadyCopied ? '\u2713 In Portfolio' : '\u{1F4CC} Pin Portfolio') + '</button>';
 
     const jsonBtnsHtml =
-      '<div class="json-btn-pair">' +
-      '<button class="btn btn-xs" type="button" onclick="copyRawRfqJson(\'' + strategy.id + '\', this, false)" title="Copy single-line JSONL record(s)">{ } JSONL</button>' +
-      '<button class="btn btn-xs" type="button" onclick="copyRawRfqJson(\'' + strategy.id + '\', this, true)" title="Copy 2-space pretty-printed JSON">{ } Pretty</button>' +
+      '<div class="json-btn-row">' +
+      '<button class="btn btn-xs" type="button" title="Copy single-line JSONL record" onclick="copyRawJson(\'' + strategy.id + '\', false, this)">{ } JSONL</button>' +
+      '<button class="btn btn-xs" type="button" title="Copy pretty-printed JSON (2-space indent)" onclick="copyRawJson(\'' + strategy.id + '\', true, this)">{ } Pretty</button>' +
       '</div>';
+
+    const dteMetaTxt = strategy.isMultiExpiry
+      ? formatNumber(strategy.entryDte, 1) + 'd\u2192' + formatNumber(strategy.backEntryDte || strategy.entryDte, 1) + 'd'
+      : formatNumber(strategy.entryDte, 1) + 'd';
 
     card.innerHTML = bannerHtml + tierStripHtml +
       '<div class="card-summary">' +
       '<div>' +
-      '<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;flex-wrap:wrap"><strong class="num" style="font-size:14px">#' + strategy.id + '</strong><span class="badge badge-neutral">' + strategy.rfqDirection.toUpperCase() + ' PKG · ' + formatNumber(strategy.amount, 1) + ' cts</span></div>' +
-      '<div style="font-weight:700;color:' + (isInsiderOnly ? '#f3c372' : (isFade ? '#56b6c8' : (strategy.hasHedge ? '#b392eb' : '#7ea3f4'))) + ';margin-bottom:4px">' + strategy.strategyName + '</div>' +
+      '<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;flex-wrap:wrap"><strong class="num" style="font-size:14px">#' + strategy.id + '</strong><span class="badge badge-neutral">' + strategy.rfqDirection.toUpperCase() + ' PKG \u00B7 ' + formatNumber(strategy.amount, 1) + ' cts</span></div>' +
+      '<div style="font-weight:700;color:' + (strategy.isInsider ? '#e2ad56' : (isFade ? '#56b6c8' : (strategy.hasHedge ? '#b392eb' : '#7ea3f4'))) + ';margin-bottom:4px">' + strategy.strategyName + '</div>' +
       (strategy.comboId ? '<div class="num" style="font-size:10.5px;color:var(--muted);margin-bottom:4px">combo: ' + strategy.comboId + '</div>' : '') +
       subStructHtml +
       '<div style="display:flex;flex-wrap:wrap;gap:4px">' + extraBadges.join('') + '</div>' +
       '</div>' +
-      '<div class="metric-cell"><span class="m-lbl">Time &amp; Entry Meta</span>' + timeInfo.fullHtml + '<span class="m-sub">Entry DTE: <strong>' + formatNumber(strategy.entryDte, 1) + 'd</strong> · Spot: ' + fmtUsd(strategy.btcPriceAtEntry, 0) + '</span><span class="m-sub">' + strategy.regimeAtEntry.trend + ' · RV ' + formatNumber(strategy.regimeAtEntry.rv7d, 0) + '%' + (strategy.avgLegIv != null ? ' · IV ' + formatNumber(strategy.avgLegIv, 1) + '%' : '') + '</span></div>' +
+      '<div class="metric-cell"><span class="m-lbl">Time &amp; JSONL Meta</span>' + timeInfo.fullHtml + '<span class="m-sub">DTE: <strong>' + dteMetaTxt + '</strong> \u00B7 Spot: ' + fmtUsd(strategy.btcPriceAtEntry, 0) + '</span><span class="m-sub">' + strategy.regimeAtEntry.trend + ' \u00B7 RV ' + formatNumber(strategy.regimeAtEntry.rv7d, 0) + '%' + (strategy.effectiveIvPct ? ' \u00B7 IV ' + formatNumber(strategy.effectiveIvPct, 0) + '%' : '') + '</span></div>' +
       '<div class="legs-table-wrap"><table class="legs-table"><thead><tr>' +
       '<th class="chk-col"><input id="masterChk_' + strategy.id + '" type="checkbox" ' + (allChecked ? 'checked' : '') + ' onchange="toggleAllLegsCheckbox(\'' + strategy.id + '\',this.checked)" title="Select All / Deselect All Legs for Payoff"></th>' +
-      '<th>Whale</th><th>My Side</th><th>Type</th><th>Exp</th><th class="num-col">Strike/Ref</th><th class="num-col">Whale Qty</th><th class="num-col">My Lots</th><th class="num-col">Fill (BTC)</th><th class="num-col">Entry ($)</th><th class="num-col">Whale Ask/Bid</th><th class="num-col">Now ($)</th><th class="num-col">Leg IV%</th><th class="num-col">' + (strategy.isSignal ? 'My PnL (%)' : 'Whale PnL (%)') + '</th>' +
+      '<th>Whale</th><th>My Side</th><th>Type</th><th>Exp</th><th class="num-col">Strike/Ref</th><th class="num-col">Whale Qty</th><th class="num-col">My Lots</th><th class="num-col">Fill (BTC)</th><th class="num-col">Entry ($)</th><th class="num-col">Whale Ask/Bid</th><th class="num-col">Now ($)</th><th class="num-col">IV / Fwd</th><th class="num-col">' + ((strategy.isSignal || strategy.isInsider) ? 'My PnL (%)' : 'Whale PnL (%)') + '</th>' +
       '</tr></thead><tbody>' + legRowsHtml + '</tbody></table></div>' +
-      '<div class="metric-cell"><span class="m-lbl">Checked Max Risk</span><span class="m-val">' + riskDispStr + '</span><span class="m-sub" style="color:#7ea3f4">My 1R Alloc: <strong>' + fmtUsd(effectiveBudgetUsd, 0) + '</strong></span><span class="m-sub">Est Fee: ~' + fmtUsd(strategy.comboFeeUsd, 0) + (strategy.netPopPct != null ? ' · PoP ' + formatNumber(strategy.netPopPct, 0) + '%' : '') + '</span></div>' +
-      '<div class="metric-cell"><span class="m-lbl">Setup / Tent RR &rarr; Live</span><span class="m-val">' + fillRrStr + '</span><span class="m-sub">' + liveBookHtml + '</span></div>' +
+      '<div class="metric-cell"><span class="m-lbl">' + (strategy.isMultiExpiry ? 'Max Tent Risk' : 'Checked Max Risk') + '</span><span class="m-val">' + (strategy.actionMaxRiskUsd != null ? fmtUsd(strategy.actionMaxRiskUsd, 0) : 'Uncapped') + '</span><span class="m-sub" style="color:#7ea3f4">My 1R Alloc: <strong>' + fmtUsd(effectiveBudgetUsd, 0) + '</strong></span><span class="m-sub">Est Fee: ~' + fmtUsd(strategy.comboFeeUsd, 0) + '</span></div>' +
+      '<div class="metric-cell"><span class="m-lbl">Setup Quality &rarr; Live</span><span class="m-val">' + fillRrStr + '</span><span class="m-sub">' + liveBookHtml + '</span>' + (strategy.plateauRr != null ? '<span class="m-sub" style="color:#e2ad56">Plateau: <strong>' + (strategy.plateauRr === Infinity ? '\u221E' : formatNumber(strategy.plateauRr, 1) + 'x') + '</strong></span>' : '') + '</div>' +
       '<div class="metric-cell"><span class="m-lbl">Whale &amp; My Action MTM</span><span class="m-sub">Whale: <strong class="' + whaleCls + '">' + whaleMtmStr + '</strong></span><span class="m-sub">My (' + strategy.mode + '): <strong class="' + actionCls + '">' + myActionMtmStr + '</strong></span><span class="m-sub">' + subMtmHtml + '</span></div>' +
-      '<div style="display:flex;flex-direction:column;gap:5px"><button class="btn btn-xs ' + (isFade ? 'btn-cyan' : 'btn-primary') + '" type="button" onclick="copyOrderTicket(\'' + strategy.id + '\', this, \'normal\')">📋 Copy Ticket</button>' + quickPinBtns + jsonBtnsHtml + '</div>' +
+      '<div style="display:flex;flex-direction:column;gap:5px"><button class="btn btn-xs ' + (isFade ? 'btn-cyan' : 'btn-primary') + '" type="button" onclick="copyOrderTicket(\'' + strategy.id + '\', this, \'normal\')">\u{1F4CB} Copy Ticket</button>' + quickPinBtns + jsonBtnsHtml + '</div>' +
       '</div>' +
-      '<div class="card-footer-bar"><div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">' + (strategy.sleeveReason ? '<span style="color:var(--ink-secondary);font-size:11.5px">💡 ' + strategy.sleeveReason + '</span>' : '') + beLine + peakLine + twinHint + '</div><button class="btn btn-xs" type="button" onclick="toggleCardDrawer(\'' + strategy.id + '\')">' + (strategy.drawerOpen ? 'Hide Payoff &amp; Pro Tools ▴' : 'BE ±10k Payoff · Calendar Tent · Pricer ▾') + '</button></div>' +
+      '<div class="card-footer-bar"><div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px">' + (strategy.insiderReason ? '<span style="color:#e2ad56;font-size:11.5px">\u{1F575}\uFE0F ' + strategy.insiderReason + '</span>' : (strategy.sleeveReason ? '<span style="color:var(--ink-secondary);font-size:11.5px">\u{1F4A1} ' + strategy.sleeveReason + '</span>' : '')) + beLine + peakLine + twinHint + '</div><button class="btn btn-xs" type="button" onclick="toggleCardDrawer(\'' + strategy.id + '\')">' + (strategy.drawerOpen ? 'Hide Black-76 Payoff &amp; Tools \u25B4' : 'Black-76 Payoff \u00B7 Auto-Settle Time Slider \u00B7 Pricer \u25BE') + '</button></div>' +
       '<div id="drawer_' + strategy.id + '" class="drawer-panel ' + (strategy.drawerOpen ? '' : 'hidden') + '"></div>';
 
     container.appendChild(card);
@@ -357,8 +359,8 @@ function renderCardDrawerContent(strategy) {
   drawer.innerHTML =
     '<div class="drawer-tabs">' +
     '<div style="display:flex;gap:6px;flex-wrap:wrap">' +
-    '<button class="btn btn-xs ' + (tab === 'payoff' ? 'btn-primary' : '') + '" type="button" onclick="switchDrawerTab(\'' + strategy.id + '\', \'payoff\')">1. Green/Red Payoff (Front-Expiry &amp; DH Curves)</button>' +
-    '<button class="btn btn-xs ' + (tab === 'pricer' ? 'btn-primary' : '') + '" type="button" onclick="switchDrawerTab(\'' + strategy.id + '\', \'pricer\')">2. Tick-Safe Limit Pricer &amp; Retail Builder</button>' +
+    '<button class="btn btn-xs ' + (tab === 'payoff' ? 'btn-primary' : '') + '" type="button" onclick="switchDrawerTab(\'' + strategy.id + '\', \'payoff\')">1. Black-76 Multi-Expiry Payoff (Auto-Settle &amp; Detach)</button>' +
+    '<button class="btn btn-xs ' + (tab === 'pricer' ? 'btn-primary' : '') + '" type="button" onclick="switchDrawerTab(\'' + strategy.id + '\', \'pricer\')">2. Tick-Safe Limit Pricer &amp; Retail Vanilla Builder</button>' +
     '<button class="btn btn-xs ' + (tab === 'depth' ? 'btn-primary' : '') + '" type="button" onclick="switchDrawerTab(\'' + strategy.id + '\', \'depth\')">3. Live Ask/Bid Order-Book Depth</button>' +
     '</div>' +
     '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
@@ -374,33 +376,4 @@ function renderCardDrawerContent(strategy) {
   if (tab === 'payoff') renderDrawerPayoffTab(strategy, body, spot, ivUsed, effPol);
   else if (tab === 'pricer') renderDrawerPricerTab(strategy, body, spot, ivUsed, effPol);
   else renderDrawerDepthTab(strategy, body, effPol);
-}
-
-
-function setStrategyXRangeMode(strategyId, mode) {
-  const s = parsedStrategies.find(x => x.id === String(strategyId));
-  if (!s) return;
-  s.payoffXRangeMode = mode;
-  if (mode === 'custom' && (!s.payoffCustomMin || !s.payoffCustomMax)) {
-    const spot = (selectedAsset === 'ETH' ? chainBook.ethSpot : chainBook.btcSpot) || s.btcPriceAtEntry || 65000;
-    s.payoffCustomMin = Math.round(spot * 0.75);
-    s.payoffCustomMax = Math.round(spot * 1.25);
-  }
-  renderCardDrawerContent(s);
-}
-
-function setStrategyCustomXRange(strategyId, minVal, maxVal) {
-  const s = parsedStrategies.find(x => x.id === String(strategyId));
-  if (!s) return;
-  if (minVal != null && Number(minVal) > 0) s.payoffCustomMin = Number(minVal);
-  if (maxVal != null && Number(maxVal) > 0) s.payoffCustomMax = Number(maxVal);
-  s.payoffXRangeMode = 'custom';
-  renderCardDrawerContent(s);
-}
-
-function jumpPayoffToFrontExpiry(strategyId, frontDays) {
-  const s = parsedStrategies.find(x => x.id === String(strategyId));
-  if (!s) return;
-  s.payoffDays = Number(frontDays) || 0;
-  renderCardDrawerContent(s);
 }

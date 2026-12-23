@@ -1,33 +1,71 @@
-// Strategy drawer tabs: Payoff curve & timeline, Limit Pricer & Orderbook Depth
+// Strategy drawer tabs V4.2: True Black-76 Multi-Expiry Auto-Settle Payoff, Limit Pricer & Depth
 
 function getStrategyPayoffTimeline(strategy) {
-  const now = Date.now(), todayDate = new Date(now).toISOString().slice(0, 10);
+  const baseTsMs = strategy?.isSettledHistorical ? (strategy.timestamp || Date.now()) : Date.now();
   const optLegs = getCheckedLegs(strategy).filter(l => !l.isFuture);
   const refLegs = optLegs.length ? optLegs : strategy.legs.filter(l => !l.isFuture);
-  const expiryTimes = refLegs.map(l => parseExpiryToDate(l.expiry).getTime()).filter(t => Number.isFinite(t) && t > 0);
-  const uniqExps = [...new Set(refLegs.map(l => l.expiry))].sort((a, b) => parseExpiryToDate(a) - parseExpiryToDate(b));
-  const frontExpiry = expiryTimes.length ? Math.min(...expiryTimes) : (now + 7 * 86400000);
-  const latestExpiry = expiryTimes.length ? Math.max(...expiryTimes) : (now + 7 * 86400000);
-  const isMultiExpiry = uniqExps.length > 1 && (latestExpiry - frontExpiry > 3600000);
-  const frontDate = new Date(Math.max(now, frontExpiry)).toISOString().slice(0, 10);
-  const expiryDate = new Date(Math.max(now, latestExpiry)).toISOString().slice(0, 10);
-  const frontDays = Math.max(0, Math.round((Date.parse(frontDate + 'T00:00:00Z') - Date.parse(todayDate + 'T00:00:00Z')) / 86400000));
-  const maxDays = Math.max(0, Math.round((Date.parse(expiryDate + 'T00:00:00Z') - Date.parse(todayDate + 'T00:00:00Z')) / 86400000));
+
+  const byExp = new Map();
+  refLegs.forEach(l => {
+    const ms = parseExpiryToDate(l.expiry).getTime();
+    if (Number.isFinite(ms) && ms > 0 && !byExp.has(l.expiry)) {
+      byExp.set(l.expiry, { expiry: l.expiry, expMs: ms });
+    }
+  });
+  const expGroups = [...byExp.values()].sort((a, b) => a.expMs - b.expMs);
+  const latestExpiry = expGroups.length ? expGroups[expGroups.length - 1].expMs : (baseTsMs + 7 * 86400000);
+  const safeMaxExp = Math.max(baseTsMs + 3600000, latestExpiry);
+  const maxDays = Math.max(0.1, Number(((safeMaxExp - baseTsMs) / 86400000).toFixed(2)));
+
+  const milestones = [{ label: 'Now (0.0d)', tsMs: baseTsMs, days: 0, kind: 'now' }];
+  expGroups.forEach((g, idx) => {
+    if (g.expMs <= baseTsMs) return;
+    const dAtExp = Math.max(0, Number(((g.expMs - 1000 - baseTsMs) / 86400000).toFixed(2)));
+    const isLast = idx === expGroups.length - 1;
+    milestones.push({
+      label: (expGroups.length > 1 ? 'T' + (idx + 1) + ' ' : 'Exp ') + g.expiry,
+      tsMs: g.expMs - 1000,
+      days: dAtExp,
+      kind: isLast ? 'final_exp' : 'front_exp'
+    });
+    if (!isLast && g.expMs + 120000 < safeMaxExp) {
+      const dAfter = Math.min(maxDays, Number(((g.expMs + 120000 - baseTsMs) / 86400000).toFixed(2)));
+      milestones.push({
+        label: 'After ' + g.expiry + ' (Detached)',
+        tsMs: g.expMs + 120000,
+        days: dAfter,
+        kind: 'detached'
+      });
+    }
+  });
+
   return {
-    today: todayDate, frontDate, expiryDate,
-    frontExpiry, maxExpiry: latestExpiry,
-    frontDays, maxDays, isMultiExpiry,
-    frontExpCode: uniqExps[0] || '', backExpCode: uniqExps[uniqExps.length - 1] || ''
+    baseTsMs,
+    maxExpiry: safeMaxExp,
+    maxDays,
+    expGroups,
+    hasMultiExpiry: expGroups.length > 1,
+    milestones
   };
 }
-function getPayoffDateForDay(dayOffset, timeline) {
-  const d = new Date(timeline.today + 'T00:00:00Z');
-  d.setUTCDate(d.getUTCDate() + Number(dayOffset));
-  const iso = d.toISOString().slice(0, 10);
-  return iso > timeline.expiryDate ? timeline.expiryDate : iso;
+
+function getEvalTimestampForStrategy(strategy, timeline) {
+  if (strategy.payoffExactTsMs != null && Number.isFinite(strategy.payoffExactTsMs)) {
+    return Math.max(timeline.baseTsMs, Math.min(timeline.maxExpiry, Number(strategy.payoffExactTsMs)));
+  }
+  const d = Math.max(0, Math.min(timeline.maxDays, Number(strategy.payoffDays) || 0));
+  return Math.min(timeline.maxExpiry, timeline.baseTsMs + d * 86400000);
 }
 
-// Insert exact y=0 root points between adjacent samples so Chart.js segment styling switches cleanly at y=0!
+function formatEvalTimestampLabel(evalTsMs, baseTsMs) {
+  const days = Math.max(0, (evalTsMs - baseTsMs) / 86400000);
+  const dt = new Date(evalTsMs);
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  const dateTxt = String(dt.getUTCDate()).padStart(2, '0') + ' ' + months[dt.getUTCMonth()] + ' ' + dt.toISOString().slice(11, 16) + ' UTC';
+  return days < 0.03 ? 'Now · 0.0d (' + dateTxt + ')' : '+' + formatNumber(days, 1) + 'd (' + dateTxt + ')';
+}
+
+// Insert exact y=0 root points between adjacent samples so Chart.js segment styling switches cleanly at y=0
 function insertZeroCrossings(pts) {
   const out = [];
   for (let i = 0; i < pts.length; i++) {
@@ -43,6 +81,157 @@ function insertZeroCrossings(pts) {
   return out;
 }
 
+function computePayoffDomainBounds(strategy, liveSpot, epochMetrics, checkedLegs, sideTwin = null) {
+  const isEth = selectedAsset === 'ETH' || checkedLegs.some(l => l.asset === 'ETH');
+  const stepRound = isEth ? 25 : 100;
+  const mode = strategy.payoffRangeMode || 'be10k';
+
+  if (mode === 'custom' && strategy.payoffMinX > 0 && strategy.payoffMaxX > strategy.payoffMinX + stepRound) {
+    return { start: Math.round(strategy.payoffMinX), end: Math.round(strategy.payoffMaxX) };
+  }
+
+  let pad = isEth ? 1000 : 10000;
+  if (mode === 'be20k') pad = isEth ? 2000 : 20000;
+  else if (mode === 'be35k') pad = isEth ? 3500 : 35000;
+
+  const bes = (epochMetrics?.breakevens || []).filter(v => Number.isFinite(v) && v > 10);
+  const optStrikes = checkedLegs.filter(l => !l.isFuture).map(l => l.strike).filter(v => v > 10);
+  const twinStrikes = sideTwin ? [sideTwin.callStrike, sideTwin.putStrike].filter(v => v > 10) : [];
+
+  let minAnchor, maxAnchor;
+  if (bes.length > 0) {
+    minAnchor = Math.min(...bes);
+    maxAnchor = Math.max(...bes);
+  } else {
+    const anchors = [...optStrikes, ...twinStrikes, liveSpot].filter(v => Number.isFinite(v) && v > 10);
+    minAnchor = anchors.length ? Math.min(...anchors) : liveSpot * 0.9;
+    maxAnchor = anchors.length ? Math.max(...anchors) : liveSpot * 1.1;
+  }
+
+  // Keep liveSpot comfortably inside the viewport
+  minAnchor = Math.min(minAnchor, liveSpot);
+  maxAnchor = Math.max(maxAnchor, liveSpot);
+
+  const minFloor = isEth ? 50 : 500;
+  const start = Math.max(minFloor, Math.floor((minAnchor - pad) / stepRound) * stepRound);
+  const end = Math.max(start + stepRound * 10, Math.ceil((maxAnchor + pad) / stepRound) * stepRound);
+  return { start, end };
+}
+
+function setStrategyPayoffRangeMode(strategyId, mode) {
+  const s = parsedStrategies.find(x => x.id === String(strategyId));
+  if (!s) return;
+  s.payoffRangeMode = mode;
+  renderCardDrawerContent(s);
+}
+
+function applyCustomPayoffRange(strategyId) {
+  const s = parsedStrategies.find(x => x.id === String(strategyId));
+  if (!s) return;
+  const minEl = document.getElementById('minX_' + s.id);
+  const maxEl = document.getElementById('maxX_' + s.id);
+  const minV = Number(minEl?.value), maxV = Number(maxEl?.value);
+  if (Number.isFinite(minV) && Number.isFinite(maxV) && maxV > minV + 50) {
+    s.payoffMinX = minV;
+    s.payoffMaxX = maxV;
+    s.payoffRangeMode = 'custom';
+    renderCardDrawerContent(s);
+  }
+}
+
+function setStrategyIvShockMode(strategyId, mode) {
+  const s = parsedStrategies.find(x => x.id === String(strategyId));
+  if (!s) return;
+  s.ivShockMode = mode;
+  renderCardDrawerContent(s);
+}
+
+function jumpPayoffMilestone(strategyId, targetTsMs) {
+  const s = parsedStrategies.find(x => x.id === String(strategyId));
+  if (!s) return;
+  const tl = getStrategyPayoffTimeline(s);
+  s.payoffExactTsMs = Number(targetTsMs);
+  s.payoffDays = Math.max(0, Number(((s.payoffExactTsMs - tl.baseTsMs) / 86400000).toFixed(2)));
+  renderCardDrawerContent(s);
+}
+
+function setSettledAssumptionPreset(strategyId, expiry, mode, priceVal) {
+  const s = parsedStrategies.find(x => x.id === String(strategyId));
+  if (!s) return;
+  if (!s.settledAssumptions) s.settledAssumptions = {};
+  s.settledAssumptions[expiry] = { mode, price: Math.round(Number(priceVal) || 0) };
+  renderCardDrawerContent(s);
+}
+
+function setSettledAssumptionCustom(strategyId, expiry, rawVal) {
+  const s = parsedStrategies.find(x => x.id === String(strategyId));
+  if (!s) return;
+  const px = Number(rawVal);
+  if (!Number.isFinite(px) || px <= 0) return;
+  if (!s.settledAssumptions) s.settledAssumptions = {};
+  s.settledAssumptions[expiry] = { mode: 'custom', price: Math.round(px) };
+  renderCardDrawerContent(s);
+}
+
+function buildSettledAssumptionBarHtml(strategy, epoch, scale) {
+  if (!epoch.hasDetachedLegs) return '';
+  const rowsHtml = epoch.settledDetails.map(d => {
+    const scaledCash = d.realizedUsd * scale;
+    const cashCls = scaledCash >= 0 ? 'pnl-pos' : 'pnl-neg';
+    const delivBtn = d.deliveryPrice != null
+      ? '<button type="button" class="milestone-pill ' + (d.mode === 'delivery' ? 'active' : '') + '" onclick="setSettledAssumptionPreset(\'' + strategy.id + '\',\'' + d.expiry + '\',\'delivery\',' + Math.round(d.deliveryPrice) + ')">08:00 Delivery (' + fmtUsd(d.deliveryPrice, 0) + ')</button>'
+      : '';
+    const spotNow = Math.round((selectedAsset === 'ETH' ? chainBook.ethSpot : chainBook.btcSpot) || strategy.btcPriceAtEntry || d.settleSpot);
+    const spotBtn = '<button type="button" class="milestone-pill ' + (d.mode === 'spot' ? 'active' : '') + '" onclick="setSettledAssumptionPreset(\'' + strategy.id + '\',\'' + d.expiry + '\',\'spot\',' + spotNow + ')">Spot (' + fmtUsd(spotNow, 0) + ')</button>';
+    const peakBtn = d.peakSpot != null
+      ? '<button type="button" class="milestone-pill ' + (d.mode === 'peak' ? 'active' : '') + '" onclick="setSettledAssumptionPreset(\'' + strategy.id + '\',\'' + d.expiry + '\',\'peak\',' + Math.round(d.peakSpot) + ')">Peak/K (' + fmtUsd(d.peakSpot, 0) + ')</button>'
+      : '';
+    const beLowBtn = d.beLow != null
+      ? '<button type="button" class="milestone-pill ' + (d.mode === 'be_low' ? 'active' : '') + '" onclick="setSettledAssumptionPreset(\'' + strategy.id + '\',\'' + d.expiry + '\',\'be_low\',' + Math.round(d.beLow) + ')">BE Low (' + fmtUsd(d.beLow, 0) + ')</button>'
+      : '';
+    const beHighBtn = d.beHigh != null
+      ? '<button type="button" class="milestone-pill ' + (d.mode === 'be_high' ? 'active' : '') + '" onclick="setSettledAssumptionPreset(\'' + strategy.id + '\',\'' + d.expiry + '\',\'be_high\',' + Math.round(d.beHigh) + ')">BE High (' + fmtUsd(d.beHigh, 0) + ')</button>'
+      : '';
+
+    return '<div class="settled-row">' +
+      '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">' +
+      '<span class="badge badge-cyan">\u{23F1} ' + d.expiry + ' Leg' + (d.legCount > 1 ? 's' : '') + ' Detached</span>' +
+      '<span style="color:var(--ink-secondary)">Settled at:</span>' +
+      delivBtn + spotBtn + peakBtn + beLowBtn + beHighBtn +
+      '<input type="number" class="range-custom-inp" value="' + Math.round(d.settleSpot) + '" step="100" title="Custom Settlement Spot USD" onchange="setSettledAssumptionCustom(\'' + strategy.id + '\',\'' + d.expiry + '\',this.value)">' +
+      '</div>' +
+      '<div class="num">Locked Cash PnL: <strong class="' + cashCls + '">' + formatUsdSigned(scaledCash, 2) + ' fixed</strong></div>' +
+      '</div>';
+  }).join('');
+
+  return '<div class="settled-assumption-bar">' + rowsHtml + '</div>';
+}
+
+function buildEpochSummaryPillsHtml(strategy, epoch, epochMetrics, scale) {
+  const maxMakeTxt = epochMetrics.uncappedUpside || epochMetrics.maxRewardUsd === Infinity
+    ? 'No limit (\u221E)'
+    : (epochMetrics.maxRewardUsd != null ? formatUsdSigned(epochMetrics.maxRewardUsd * scale, 2) : '-');
+  const maxLoseTxt = epochMetrics.maxRiskUsd != null
+    ? '-' + fmtUsd(epochMetrics.maxRiskUsd * scale, 2)
+    : 'Uncapped';
+  const rrTxt = epochMetrics.rr === Infinity
+    ? '\u221E Upside'
+    : (epochMetrics.rr != null ? formatNumber(epochMetrics.rr, 2) + 'R' : '-');
+  const beTxt = epochMetrics.breakevens?.length
+    ? epochMetrics.breakevens.map(b => fmtUsd(b, 0)).join(' \u00B7 ')
+    : 'None';
+  const detachedChip = epoch.hasDetachedLegs
+    ? '<span class="greek-pill" style="border-color:rgba(86,182,200,0.45)">Settled Fixed: <strong class="num ' + (epoch.totalSettledUsd >= 0 ? 'pnl-pos' : 'pnl-neg') + '">' + formatUsdSigned(epoch.totalSettledUsd * scale, 2) + '</strong></span>'
+    : '';
+
+  return '<span class="greek-pill">Target Exp: <strong class="num" style="color:#7ea3f4">' + epoch.targetExpiryLabel + ' (08:00 UTC)</strong></span>' +
+    '<span class="greek-pill">Most it makes: <strong class="num pnl-pos">' + maxMakeTxt + '</strong></span>' +
+    '<span class="greek-pill">Most it loses: <strong class="num pnl-neg">' + maxLoseTxt + '</strong></span>' +
+    '<span class="greek-pill">Epoch RR: <strong class="num pnl-pos">' + rrTxt + '</strong></span>' +
+    '<span class="greek-pill">Breakevens: <strong class="num">' + beTxt + '</strong></span>' +
+    detachedChip;
+}
+
 function renderDrawerPayoffTab(strategy, body, spot, ivUsed, polaritySign) {
   const checkedLegs = getCheckedLegs(strategy);
   if (checkedLegs.length === 0) {
@@ -54,51 +243,67 @@ function renderDrawerPayoffTab(strategy, body, spot, ivUsed, polaritySign) {
   if (oldTwinChart) { oldTwinChart.destroy(); payoffChartInstances.delete(strategy.id + '_vanilla'); }
 
   const timeline = getStrategyPayoffTimeline(strategy);
-  if (strategy.payoffDays == null) {
-    strategy.payoffDays = timeline.isMultiExpiry ? timeline.frontDays : 0;
-  }
-  const selDays = Math.min(Math.max(0, Number(strategy.payoffDays) || 0), timeline.maxDays);
-  strategy.payoffDays = selDays;
+  const evalTs = getEvalTimestampForStrategy(strategy, timeline);
+  const selDays = Math.max(0, Math.min(timeline.maxDays, Number(((evalTs - timeline.baseTsMs) / 86400000).toFixed(2))));
+  const useLiveBasis = strategy.payoffCostBasis === 'live';
+  const scale = getPayoffScale(strategy, polaritySign, checkedLegs);
+  const feeRaw = computeDeribitComboFeeUsd(checkedLegs, spot);
 
-  const greeks = computeStrategyNetGreeks(strategy, spot, ivUsed, polaritySign, checkedLegs);
-  const expStats = computeTerminalExpectation(strategy, spot, ivUsed, polaritySign, checkedLegs);
-  const refExpMs = timeline.isMultiExpiry ? timeline.frontExpiry : timeline.maxExpiry;
-  const expYears = Math.max(0.003, (refExpMs - Date.now()) / (365.25 * 86400000));
+  const epoch = partitionMultiExpiryEpoch(checkedLegs, evalTs, strategy, polaritySign, spot, useLiveBasis);
+  const epochMetrics = computeEpochTargetMetrics(epoch, strategy, polaritySign, useLiveBasis ? spot : (strategy.btcPriceAtEntry || spot), useLiveBasis, feeRaw);
+
+  const greeks = computeStrategyNetGreeks(strategy, spot, ivUsed, polaritySign, checkedLegs, evalTs);
+  const expStats = computeTerminalExpectation(strategy, spot, ivUsed, polaritySign, checkedLegs, evalTs);
+  const expYears = Math.max(0.003, (epoch.targetExpiryMs - evalTs) / (365.25 * 86400000));
   const oneSigmaLow = Math.round(spot * Math.exp(-(ivUsed / 100) * Math.sqrt(expYears)));
   const oneSigmaHigh = Math.round(spot * Math.exp((ivUsed / 100) * Math.sqrt(expYears)));
+
   const scaleMode = strategy.payoffScaleMode || 'unit1', budget = getTargetTradeRiskUsd(strategy);
   const perpModel = strategy.perpModel || (strategy.hasHedge ? 'delta_removed' : 'linear');
   const costBasis = strategy.payoffCostBasis || 'whale';
-  const xMode = strategy.payoffXRangeMode || 'be10k';
-  const isEth = selectedAsset === 'ETH';
+  const rangeMode = strategy.payoffRangeMode || 'be10k';
+  const ivShockMode = strategy.ivShockMode || (timeline.hasMultiExpiry ? 'near_more' : 'alike');
+  const isEth = selectedAsset === 'ETH' || checkedLegs.some(l => l.asset === 'ETH');
 
   const sideTwin = strategy.hasHedge ? buildRetailVanillaTwin(strategy, polaritySign) : null;
+  const domainBounds = computePayoffDomainBounds(strategy, spot, epochMetrics, checkedLegs, sideTwin);
+  if (strategy.payoffMinX == null) strategy.payoffMinX = domainBounds.start;
+  if (strategy.payoffMaxX == null) strategy.payoffMaxX = domainBounds.end;
 
   const futSwitchHtml = strategy.hasHedge
     ? '<div style="display:inline-flex;align-items:center;gap:5px"><span>DH Equation:</span><div class="seg-switch">' +
-    '<button type="button" class="' + (perpModel === 'delta_removed' ? 'active' : '') + '" onclick="setStrategyPerpModel(\'' + strategy.id + '\',\'delta_removed\')" title="Subtracts Black-76 Delta leaving pure Gamma/Theta volatility curve">No-Δ Pure Vol</button>' +
+    '<button type="button" class="' + (perpModel === 'delta_removed' ? 'active' : '') + '" onclick="setStrategyPerpModel(\'' + strategy.id + '\',\'delta_removed\')" title="Subtracts Black-76 Delta leaving pure Gamma/Theta volatility curve">No-\u0394 Pure Vol</button>' +
     '<button type="button" class="' + (perpModel === 'linear' ? 'active' : '') + '" onclick="setStrategyPerpModel(\'' + strategy.id + '\',\'linear\')" title="Static hold-to-expiry linear Perp hedge">Static Linear</button>' +
     '<button type="button" class="' + (perpModel === 'inverse' ? 'active' : '') + '" onclick="setStrategyPerpModel(\'' + strategy.id + '\',\'inverse\')" title="Deribit coin-margined inverse Perp">Static Inverse</button>' +
     '</div></div>'
     : '';
 
-  const xRangeSwitchHtml =
-    '<div style="display:inline-flex;align-items:center;gap:5px"><span>X-Axis:</span><div class="seg-switch">' +
-    '<button type="button" class="' + (xMode === 'be10k' ? 'active' : '') + '" onclick="setStrategyXRangeMode(\'' + strategy.id + '\',\'be10k\')" title="Lowest BE - ' + (isEth ? '$800' : '$10k') + ' to Highest BE + ' + (isEth ? '$800' : '$10k') + '">BE ±' + (isEth ? '800' : '10k') + '</button>' +
-    '<button type="button" class="' + (xMode === 'be20k' ? 'active' : '') + '" onclick="setStrategyXRangeMode(\'' + strategy.id + '\',\'be20k\')">BE ±' + (isEth ? '1.6k' : '20k') + '</button>' +
-    '<button type="button" class="' + (xMode === 'be35k' ? 'active' : '') + '" onclick="setStrategyXRangeMode(\'' + strategy.id + '\',\'be35k\')">BE ±' + (isEth ? '3k' : '35k') + '</button>' +
-    '<button type="button" class="' + (xMode === 'custom' ? 'active' : '') + '" onclick="setStrategyXRangeMode(\'' + strategy.id + '\',\'custom\')">Custom</button>' +
+  const rangeSwitchHtml =
+    '<div style="display:inline-flex;align-items:center;gap:5px"><span>X-Range:</span><div class="seg-switch">' +
+    '<button type="button" class="' + (rangeMode === 'be10k' ? 'active' : '') + '" onclick="setStrategyPayoffRangeMode(\'' + strategy.id + '\',\'be10k\')">' + (isEth ? 'BE \u00B11k' : 'BE \u00B110k') + '</button>' +
+    '<button type="button" class="' + (rangeMode === 'be20k' ? 'active' : '') + '" onclick="setStrategyPayoffRangeMode(\'' + strategy.id + '\',\'be20k\')">' + (isEth ? 'BE \u00B12k' : 'BE \u00B120k') + '</button>' +
+    '<button type="button" class="' + (rangeMode === 'be35k' ? 'active' : '') + '" onclick="setStrategyPayoffRangeMode(\'' + strategy.id + '\',\'be35k\')">' + (isEth ? 'BE \u00B13.5k' : 'BE \u00B135k') + '</button>' +
+    '<button type="button" class="' + (rangeMode === 'custom' ? 'active' : '') + '" onclick="setStrategyPayoffRangeMode(\'' + strategy.id + '\',\'custom\')">Custom</button>' +
     '</div>' +
-    (xMode === 'custom'
-      ? '<input class="xrange-custom-inp" type="number" step="' + (isEth ? 50 : 1000) + '" placeholder="Min $" value="' + (strategy.payoffCustomMin || Math.round(spot * 0.75)) + '" onchange="setStrategyCustomXRange(\'' + strategy.id + '\',this.value,null)">' +
-        '<span style="color:var(--muted)">–</span>' +
-        '<input class="xrange-custom-inp" type="number" step="' + (isEth ? 50 : 1000) + '" placeholder="Max $" value="' + (strategy.payoffCustomMax || Math.round(spot * 1.25)) + '" onchange="setStrategyCustomXRange(\'' + strategy.id + '\',null,this.value)">'
+    (rangeMode === 'custom'
+      ? '<input id="minX_' + strategy.id + '" class="range-custom-inp" type="number" step="500" value="' + Math.round(domainBounds.start) + '">–<input id="maxX_' + strategy.id + '" class="range-custom-inp" type="number" step="500" value="' + Math.round(domainBounds.end) + '"><button class="btn btn-xs" type="button" onclick="applyCustomPayoffRange(\'' + strategy.id + '\')">Set</button>'
       : '') +
     '</div>';
 
-  const calBadgeHtml = timeline.isMultiExpiry
-    ? '<span class="greek-pill" style="border-color:rgba(226,173,86,0.45);color:#f3c372">📅 Calendar Tent: <strong>Front ' + timeline.frontExpCode + ' (D+' + timeline.frontDays + ')</strong> &rarr; Back ' + timeline.backExpCode + ' (D+' + timeline.maxDays + ')</span>' +
-      (selDays !== timeline.frontDays ? '<button class="btn btn-xs btn-amber" type="button" onclick="jumpPayoffToFrontExpiry(\'' + strategy.id + '\',' + timeline.frontDays + ')">Jump to Front Exp (D+' + timeline.frontDays + ')</button>' : '')
+  const ivShockHtml = timeline.hasMultiExpiry
+    ? '<div class="seg-switch" title="Near More scales front-expiry IV shock by sqrt(T_far / T_near), matching Deribit term-structure vol behavior">' +
+      '<button type="button" class="' + (ivShockMode === 'alike' ? 'active' : '') + '" onclick="setStrategyIvShockMode(\'' + strategy.id + '\',\'alike\')">Alike</button>' +
+      '<button type="button" class="' + (ivShockMode === 'near_more' ? 'active' : '') + '" onclick="setStrategyIvShockMode(\'' + strategy.id + '\',\'near_more\')">Near More</button>' +
+      '</div>'
+    : '';
+
+  const milestonePillsHtml = timeline.milestones.length > 1
+    ? '<div class="milestone-bar"><span style="font-size:11px;color:var(--muted)">Jump:</span>' +
+      timeline.milestones.map(m => {
+        const isAct = Math.abs(evalTs - m.tsMs) < 90000;
+        return '<button type="button" class="milestone-pill ' + (isAct ? 'active' : '') + '" onclick="jumpPayoffMilestone(\'' + strategy.id + '\',' + m.tsMs + ')">' + m.label + '</button>';
+      }).join('') +
+      '</div>'
     : '';
 
   const dispDelta = perpModel === 'delta_removed' && strategy.hasHedge ? 0.0 : greeks.delta;
@@ -120,31 +325,34 @@ function renderDrawerPayoffTab(strategy, body, spot, ivUsed, polaritySign) {
     vanillaSidePanelHtml =
       '<div class="vanilla-side-card">' +
       '<div class="vanilla-side-head">' +
-      '<div><strong style="color:#b392eb;font-size:13px">🟣 Vanilla Equivalent (1.0 Unit)</strong><div class="num" style="font-size:11px;color:var(--ink-secondary)">' + sideTwin.label + ' · Cost: ' + fmtUsd(sideTwin.unitCostUsd, 0) + '/unit</div></div>' +
+      '<div><strong style="color:#b392eb;font-size:13px">\u{1F7E3} Vanilla Equivalent (1.0 Unit)</strong><div class="num" style="font-size:11px;color:var(--ink-secondary)">' + sideTwin.label + ' \u00B7 Cost: ' + fmtUsd(sideTwin.unitCostUsd, 0) + '/unit</div></div>' +
       '<div style="display:flex;gap:5px;flex-wrap:wrap">' +
-      '<button class="btn btn-xs" type="button" onclick="copyOrderTicket(\'' + strategy.id + '\',this,\'normal\')">📋 Copy Normal</button>' +
-      '<button class="btn btn-xs btn-purple" type="button" onclick="copyOrderTicket(\'' + strategy.id + '\',this,\'vanilla\')">📋 Copy Vanilla</button>' +
-      '<button class="btn btn-xs" type="button" onclick="openMarkCopiedModal(\'' + strategy.id + '\',\'normal\')">📌 Pin Normal</button>' +
-      '<button class="btn btn-xs btn-purple" type="button" onclick="openMarkCopiedModal(\'' + strategy.id + '\',\'vanilla\')">📌 Pin Vanilla</button>' +
+      '<button class="btn btn-xs" type="button" onclick="copyOrderTicket(\'' + strategy.id + '\',this,\'normal\')">\u{1F4CB} Copy Normal</button>' +
+      '<button class="btn btn-xs btn-purple" type="button" onclick="copyOrderTicket(\'' + strategy.id + '\',this,\'vanilla\')">\u{1F4CB} Copy Vanilla</button>' +
+      '<button class="btn btn-xs" type="button" onclick="openMarkCopiedModal(\'' + strategy.id + '\',\'normal\')">\u{1F4CC} Pin Normal</button>' +
+      '<button class="btn btn-xs btn-purple" type="button" onclick="openMarkCopiedModal(\'' + strategy.id + '\',\'vanilla\')">\u{1F4CC} Pin Vanilla</button>' +
       '</div>' +
       '</div>' +
       '<div class="legs-table-wrap"><table class="legs-table"><thead><tr><th>Side</th><th>Type</th><th>Exp</th><th class="num-col">Strike</th><th class="num-col">Unit</th><th class="num-col">Quote (BTC)</th><th class="num-col">Ask/Bid ($)</th></tr></thead><tbody>' + vRows + '</tbody></table></div>' +
-      '<div class="num" style="font-size:11px;color:var(--muted)">Vanilla BE: <strong style="color:var(--ink)">' + (sideTwin.metrics.breakevens.map(b => fmtUsd(b, 0)).join(' / ') || '-') + '</strong>' + (sideTwin.metrics.beMovePct != null ? ' (±' + formatNumber(sideTwin.metrics.beMovePct, 2) + '%)' : '') + '</div>' +
+      '<div class="num" style="font-size:11px;color:var(--muted)">Vanilla BE: <strong style="color:var(--ink)">' + (sideTwin.metrics.breakevens.map(b => fmtUsd(b, 0)).join(' / ') || '-') + '</strong>' + (sideTwin.metrics.beMovePct != null ? ' (\u00B1' + formatNumber(sideTwin.metrics.beMovePct, 2) + '%)' : '') + '</div>' +
       '<div class="vanilla-payoff-box"><canvas id="vanillaCanvas_' + strategy.id + '"></canvas></div>' +
       '</div>';
   }
 
   body.innerHTML =
-    '<div class="greeks-strip">' +
-    '<span class="greek-pill">Checked Legs: <strong class="num">' + checkedLegs.length + '/' + strategy.legs.length + '</strong></span>' +
-    '<span class="greek-pill">Net Δ: <strong id="gDelta_' + strategy.id + '" class="num">' + (dispDelta >= 0 ? '+' : '') + formatNumber(dispDelta, 3) + '</strong></span>' +
-    '<span class="greek-pill">Net Γ: <strong id="gGamma_' + strategy.id + '" class="num">' + formatNumber(greeks.gamma, 5) + '</strong></span>' +
-    '<span class="greek-pill">Daily Θ: <strong id="gTheta_' + strategy.id + '" class="num ' + (greeks.thetaDayUsd >= 0 ? 'pnl-pos' : 'pnl-neg') + '">' + formatUsdSigned(greeks.thetaDayUsd, 2) + '/d</strong></span>' +
-    '<span class="greek-pill">Vega (+1% IV): <strong id="gVega_' + strategy.id + '" class="num">' + formatUsdSigned(greeks.vegaPctUsd, 2) + '</strong></span>' +
-    '<span class="greek-pill">±1σ Cone: <strong id="sigmaLbl_' + strategy.id + '" class="num">' + fmtUsd(oneSigmaLow, 0) + ' – ' + fmtUsd(oneSigmaHigh, 0) + '</strong></span>' +
-    '<span class="greek-pill">Net PoP: <strong class="num" style="color:#7ea3f4">' + (expStats.popPct != null ? formatNumber(expStats.popPct, 1) + '%' : '-') + '</strong></span>' +
-    calBadgeHtml +
+    '<div id="epochSummaryStrip_' + strategy.id + '" class="greeks-strip">' +
+    buildEpochSummaryPillsHtml(strategy, epoch, epochMetrics, scale) +
     '</div>' +
+    '<div class="greeks-strip">' +
+    '<span class="greek-pill">Active Opt Legs: <strong id="gActiveCnt_' + strategy.id + '" class="num">' + epoch.activeOptLegs.length + '/' + checkedLegs.filter(l => !l.isFuture).length + '</strong></span>' +
+    '<span class="greek-pill">Black-76 \u0394: <strong id="gDelta_' + strategy.id + '" class="num">' + (dispDelta >= 0 ? '+' : '') + formatNumber(dispDelta, 3) + '</strong></span>' +
+    '<span class="greek-pill">Net \u0393: <strong id="gGamma_' + strategy.id + '" class="num">' + formatNumber(greeks.gamma, 5) + '</strong></span>' +
+    '<span class="greek-pill">Daily \u0398: <strong id="gTheta_' + strategy.id + '" class="num ' + (greeks.thetaDayUsd >= 0 ? 'pnl-pos' : 'pnl-neg') + '">' + formatUsdSigned(greeks.thetaDayUsd, 2) + '/d</strong></span>' +
+    '<span class="greek-pill">Vega (+1% IV): <strong id="gVega_' + strategy.id + '" class="num">' + formatUsdSigned(greeks.vegaPctUsd, 2) + '</strong></span>' +
+    '<span class="greek-pill">\u00B11\u03C3 Cone: <strong id="sigmaLbl_' + strategy.id + '" class="num">' + fmtUsd(oneSigmaLow, 0) + ' – ' + fmtUsd(oneSigmaHigh, 0) + '</strong></span>' +
+    '<span class="greek-pill">Net PoP: <strong id="gPop_' + strategy.id + '" class="num" style="color:#7ea3f4">' + (expStats.popPct != null ? formatNumber(expStats.popPct, 1) + '%' : '-') + '</strong></span>' +
+    '</div>' +
+    '<div id="settledBarWrap_' + strategy.id + '">' + buildSettledAssumptionBarHtml(strategy, epoch, scale) + '</div>' +
     '<div class="payoff-controls">' +
     '<label style="display:inline-flex;align-items:center;gap:5px">Scale: <select id="scaleMode_' + strategy.id + '">' +
     '<option value="unit1" ' + (scaleMode === 'unit1' ? 'selected' : '') + '>1.0 Unit (Default)</option>' +
@@ -155,15 +363,16 @@ function renderDrawerPayoffTab(strategy, body, spot, ivUsed, polaritySign) {
     '<button type="button" class="' + (costBasis === 'whale' ? 'active' : '') + '" onclick="setStrategyCostBasis(\'' + strategy.id + '\',\'whale\')">Whale Fill</button>' +
     '<button type="button" class="' + (costBasis === 'live' ? 'active' : '') + '" onclick="setStrategyCostBasis(\'' + strategy.id + '\',\'live\')">Live Ask/Bid</button>' +
     '</div></div>' +
-    xRangeSwitchHtml +
+    rangeSwitchHtml +
     futSwitchHtml +
-    '<span>Val Day: <strong id="dayLbl_' + strategy.id + '" class="num">D+' + selDays + (timeline.isMultiExpiry && selDays === timeline.frontDays ? ' (Front Exp)' : '') + '</strong></span>' +
-    '<input id="dayRange_' + strategy.id + '" type="range" min="0" max="' + timeline.maxDays + '" step="1" value="' + selDays + '" style="width:90px">' +
-    '<span title="Shifts each leg IV while preserving front/back term skew">IV: <strong id="ivLbl_' + strategy.id + '" class="num">' + Math.round(ivUsed) + '%</strong></span>' +
-    '<input id="ivRange_' + strategy.id + '" type="range" min="15" max="160" step="1" value="' + Math.round(ivUsed) + '" style="width:86px">' +
+    '<span style="display:inline-flex;align-items:center;gap:6px">Days passed: <strong id="dayLbl_' + strategy.id + '" class="num" style="color:#fff">' + formatEvalTimestampLabel(evalTs, timeline.baseTsMs) + '</strong></span>' +
+    '<input id="dayRange_' + strategy.id + '" type="range" min="0" max="' + timeline.maxDays + '" step="0.1" value="' + selDays + '" style="width:125px">' +
+    milestonePillsHtml +
+    '<span style="display:inline-flex;align-items:center;gap:5px">IV: <strong id="ivLbl_' + strategy.id + '" class="num">' + Math.round(ivUsed) + '%</strong>' + ivShockHtml + '</span>' +
+    '<input id="ivRange_' + strategy.id + '" type="range" min="15" max="160" step="1" value="' + Math.round(ivUsed) + '" style="width:88px">' +
     '</div>' +
     (vanillaSidePanelHtml
-      ? '<div class="dh-dual-grid"><div class="payoff-canvas-box" style="height:305px"><canvas id="payoffCanvas_' + strategy.id + '"></canvas></div>' + vanillaSidePanelHtml + '</div>'
+      ? '<div class="dh-dual-grid"><div class="payoff-canvas-box" style="height:300px"><canvas id="payoffCanvas_' + strategy.id + '"></canvas></div>' + vanillaSidePanelHtml + '</div>'
       : '<div class="payoff-canvas-box" style="height:285px"><canvas id="payoffCanvas_' + strategy.id + '"></canvas></div>');
 
   const canvas = document.getElementById('payoffCanvas_' + strategy.id);
@@ -172,307 +381,316 @@ function renderDrawerPayoffTab(strategy, body, spot, ivUsed, polaritySign) {
   const dayInput = document.getElementById('dayRange_' + strategy.id);
   const ivInput = document.getElementById('ivRange_' + strategy.id);
 
-  const refreshCurve = () => {
+  let lastDetachedSig = epoch.settledDetails.map(d => d.expiry + ':' + d.mode + ':' + d.settleSpot).join('|') + '|scale:' + scaleMode;
+
+  const refreshCurve = (fromSlider = false) => {
     strategy.payoffScaleMode = scaleSelect.value;
+    if (fromSlider) strategy.payoffExactTsMs = null;
     strategy.payoffDays = Number(dayInput.value);
     strategy.payoffIv = Number(ivInput.value);
-    const sLow = Math.round(spot * Math.exp(-(strategy.payoffIv / 100) * Math.sqrt(expYears)));
-    const sHigh = Math.round(spot * Math.exp((strategy.payoffIv / 100) * Math.sqrt(expYears)));
-    document.getElementById('dayLbl_' + strategy.id).textContent = 'D+' + strategy.payoffDays + (timeline.isMultiExpiry && strategy.payoffDays === timeline.frontDays ? ' (Front Exp)' : '');
+
+    const curEvalTs = getEvalTimestampForStrategy(strategy, timeline);
+    const curScale = getPayoffScale(strategy, polaritySign, checkedLegs);
+    const curEpoch = partitionMultiExpiryEpoch(checkedLegs, curEvalTs, strategy, polaritySign, spot, useLiveBasis);
+    const curEpochMetrics = computeEpochTargetMetrics(curEpoch, strategy, polaritySign, useLiveBasis ? spot : (strategy.btcPriceAtEntry || spot), useLiveBasis, feeRaw);
+
+    const curExpYrs = Math.max(0.003, (curEpoch.targetExpiryMs - curEvalTs) / (365.25 * 86400000));
+    const sLow = Math.round(spot * Math.exp(-(strategy.payoffIv / 100) * Math.sqrt(curExpYrs)));
+    const sHigh = Math.round(spot * Math.exp((strategy.payoffIv / 100) * Math.sqrt(curExpYrs)));
+
+    document.getElementById('dayLbl_' + strategy.id).textContent = formatEvalTimestampLabel(curEvalTs, timeline.baseTsMs);
     document.getElementById('ivLbl_' + strategy.id).textContent = strategy.payoffIv + '%';
     document.getElementById('sigmaLbl_' + strategy.id).textContent = fmtUsd(sLow, 0) + ' – ' + fmtUsd(sHigh, 0);
-    const g = computeStrategyNetGreeks(strategy, spot, strategy.payoffIv, polaritySign, checkedLegs);
+    document.getElementById('gActiveCnt_' + strategy.id).textContent = curEpoch.activeOptLegs.length + '/' + checkedLegs.filter(l => !l.isFuture).length;
+
+    const sumStrip = document.getElementById('epochSummaryStrip_' + strategy.id);
+    if (sumStrip) sumStrip.innerHTML = buildEpochSummaryPillsHtml(strategy, curEpoch, curEpochMetrics, curScale);
+
+    const nextDetachedSig = curEpoch.settledDetails.map(d => d.expiry + ':' + d.mode + ':' + d.settleSpot).join('|') + '|scale:' + strategy.payoffScaleMode;
+    if (nextDetachedSig !== lastDetachedSig) {
+      lastDetachedSig = nextDetachedSig;
+      const barWrap = document.getElementById('settledBarWrap_' + strategy.id);
+      if (barWrap) barWrap.innerHTML = buildSettledAssumptionBarHtml(strategy, curEpoch, curScale);
+    }
+
+    const g = computeStrategyNetGreeks(strategy, spot, strategy.payoffIv, polaritySign, checkedLegs, curEvalTs);
     const effD = (strategy.perpModel || 'delta_removed') === 'delta_removed' && strategy.hasHedge ? 0.0 : g.delta;
     document.getElementById('gDelta_' + strategy.id).textContent = (effD >= 0 ? '+' : '') + formatNumber(effD, 3);
     document.getElementById('gGamma_' + strategy.id).textContent = formatNumber(g.gamma, 5);
     document.getElementById('gTheta_' + strategy.id).textContent = formatUsdSigned(g.thetaDayUsd, 2) + '/d';
     document.getElementById('gVega_' + strategy.id).textContent = formatUsdSigned(g.vegaPctUsd, 2);
-    mountPayoffChart(strategy, canvas, timeline, spot, sLow, sHigh, polaritySign, checkedLegs, vCanvas, sideTwin);
+
+    const popSt = computeTerminalExpectation(strategy, spot, strategy.payoffIv, polaritySign, checkedLegs, curEvalTs);
+    const popEl = document.getElementById('gPop_' + strategy.id);
+    if (popEl) popEl.textContent = popSt.popPct != null ? formatNumber(popSt.popPct, 1) + '%' : '-';
+
+    mountPayoffChart(strategy, canvas, timeline, spot, sLow, sHigh, polaritySign, checkedLegs, vCanvas, sideTwin, curEvalTs, curEpoch, curEpochMetrics);
   };
 
-  scaleSelect.addEventListener('change', refreshCurve);
-  dayInput.addEventListener('input', refreshCurve);
-  ivInput.addEventListener('input', refreshCurve);
-  mountPayoffChart(strategy, canvas, timeline, spot, oneSigmaLow, oneSigmaHigh, polaritySign, checkedLegs, vCanvas, sideTwin);
+  scaleSelect.addEventListener('change', () => refreshCurve(false));
+  dayInput.addEventListener('input', () => refreshCurve(true));
+  ivInput.addEventListener('input', () => refreshCurve(false));
+  mountPayoffChart(strategy, canvas, timeline, spot, oneSigmaLow, oneSigmaHigh, polaritySign, checkedLegs, vCanvas, sideTwin, evalTs, epoch, epochMetrics);
 }
 
-function mountPayoffChart(strategy, canvas, timeline, liveSpot, oneSigmaLow, oneSigmaHigh, polaritySign, checkedLegs, vanillaCanvas = null, sideTwin = null) {
+function mountPayoffChart(strategy, canvas, timeline, liveSpot, oneSigmaLow, oneSigmaHigh, polaritySign, checkedLegs, vanillaCanvas = null, sideTwin = null, evalTsOverride = null, epochOverride = null, epochMetricsOverride = null) {
   if (!canvas || typeof Chart === 'undefined') return;
   const existing = payoffChartInstances.get(strategy.id);
   if (existing) existing.destroy();
   const existingTwin = payoffChartInstances.get(strategy.id + '_vanilla');
   if (existingTwin) existingTwin.destroy();
 
+  const evalTs = evalTsOverride != null ? evalTsOverride : getEvalTimestampForStrategy(strategy, timeline);
+  const useLiveBasis = strategy.payoffCostBasis === 'live';
+  const refSpot = useLiveBasis ? liveSpot : (strategy.btcPriceAtEntry || liveSpot);
+  const scale = getPayoffScale(strategy, polaritySign, checkedLegs);
   const perpModel = strategy.perpModel || (strategy.hasHedge ? 'delta_removed' : 'linear');
   const optChecked = checkedLegs.filter(l => !l.isFuture);
   const useNoDeltaEq = strategy.hasHedge && perpModel === 'delta_removed' && optChecked.length > 0;
 
-  const scale = getPayoffScale(strategy, polaritySign, checkedLegs);
-  const useLiveBasis = strategy.payoffCostBasis === 'live';
-  const refSpot = useLiveBasis ? liveSpot : (strategy.btcPriceAtEntry || liveSpot);
   const customCostUsd = checkedLegs.map(l => (useLiveBasis && l.currentPriceUsd != null) ? l.currentPriceUsd : (l.entryPriceUsd != null ? l.entryPriceUsd : l.entryPrice * liveSpot));
-  const feeDragScaled = computeDeribitComboFeeUsd(useNoDeltaEq ? optChecked : checkedLegs, liveSpot, useNoDeltaEq ? null : customCostUsd) * scale;
+  const rawFeeDrag = computeDeribitComboFeeUsd(useNoDeltaEq ? optChecked : checkedLegs, liveSpot, useNoDeltaEq ? null : customCostUsd);
+  const feeDragScaled = rawFeeDrag * scale;
 
-  const baseLegIvsDec = checkedLegs.map((leg, idx) => {
-    if (leg.isFuture) return 0;
-    return solveLegImpliedVolDecimal(leg, refSpot, useLiveBasis ? Date.now() : (leg.entryTsMs || strategy.timestamp), customCostUsd[idx], useLiveBasis || Boolean(leg.markIv));
-  });
-  const optIvList = checkedLegs.map((l, i) => (!l.isFuture ? baseLegIvsDec[i] * 100 : null)).filter(v => v != null);
-  const baseAvgIvPct = optIvList.length ? optIvList.reduce((a, b) => a + b, 0) / optIvList.length : (strategy.liveAvgIv || strategy.entryAvgIv || DEFAULT_PAYOFF_IV);
-  const sliderIvPct = Number(strategy.payoffIv) || Math.round(baseAvgIvPct);
-  const ivShiftDec = (sliderIvPct - baseAvgIvPct) / 100.0;
+  const epoch = epochOverride || partitionMultiExpiryEpoch(checkedLegs, evalTs, strategy, polaritySign, liveSpot, useLiveBasis);
+  const epochMetrics = epochMetricsOverride || computeEpochTargetMetrics(epoch, strategy, polaritySign, refSpot, useLiveBasis, rawFeeDrag);
 
-  const selDays = Number(strategy.payoffDays ?? (timeline.isMultiExpiry ? timeline.frontDays : 0));
-  const valTs = selDays === 0
-    ? Date.now()
-    : (timeline.isMultiExpiry && selDays === timeline.frontDays
-      ? timeline.frontExpiry
-      : Math.min(timeline.maxExpiry, Date.parse(getPayoffDateForDay(selDays, timeline) + 'T08:00:00Z')));
+  const { start, end } = computePayoffDomainBounds(strategy, liveSpot, epochMetrics, checkedLegs, sideTwin);
+  const step = Math.max(5, Math.round((end - start) / 150));
 
-  const evalAt = (s, ts) => {
-    if (useNoDeltaEq) {
-      return evaluateDeltaRemovedOptionPnlUsd(optChecked, s, ts, refSpot, polaritySign, useLiveBasis, sliderIvPct) * scale - feeDragScaled;
-    }
-    return checkedLegs.reduce((tot, leg, idx) => {
-      const entryU = customCostUsd[idx];
-      if (leg.isFuture) return tot + evaluateFutureLegPnlUsd(leg, s, polaritySign, perpModel, entryU) * scale;
-      const exp = leg.expMs || parseExpiryToDate(leg.expiry).getTime();
-      const yrs = Math.max(0, (exp - ts) / (365.25 * 86400000));
-      const legIvDec = Math.min(3.50, Math.max(0.05, baseLegIvsDec[idx] + ivShiftDec));
-      const val = yrs <= 1e-6
-        ? (leg.type === 'Call' ? Math.max(0, s - leg.strike) : Math.max(0, leg.strike - s))
-        : calculateOptionValue(s, leg.strike, leg.type, yrs, legIvDec);
-      return tot + ((leg.side === 'buy' ? 1 : -1) * polaritySign) * (val - entryU) * leg.size * scale;
-    }, 0) - feeDragScaled;
-  };
-
-  const primaryBeRefTs = timeline.isMultiExpiry ? valTs : timeline.maxExpiry;
-  const twinStrikes = sideTwin ? [sideTwin.callStrike, sideTwin.putStrike] : [];
-  const strikes = (useNoDeltaEq ? twinStrikes : checkedLegs.map(l => l.strike)).concat(twinStrikes).filter(v => v > 50);
-  const scanLo = Math.max(selectedAsset === 'ETH' ? 50 : 500, Math.min(...(strikes.length ? strikes : [liveSpot]), liveSpot) * 0.25);
-  const scanHi = Math.max(...(strikes.length ? strikes : [liveSpot]), liveSpot) * 2.35;
-  const scanPts = new Set([scanLo, scanHi, liveSpot, ...strikes]);
-  for (let i = 0; i <= 240; i++) scanPts.add(scanLo + (scanHi - scanLo) * (i / 240));
-  const sortedScan = [...scanPts].sort((a, b) => a - b);
-  const scanVals = sortedScan.map(x => evalAt(x, primaryBeRefTs));
-
-  const detectedBes = [];
-  for (let i = 0; i < sortedScan.length - 1; i++) {
-    const y0 = scanVals[i], y1 = scanVals[i + 1];
-    if (Math.abs(y0) < 1e-6 && sortedScan[i] > scanLo * 1.01) detectedBes.push(sortedScan[i]);
-    else if (y0 * y1 < 0) {
-      const r = sortedScan[i] - y0 * (sortedScan[i + 1] - sortedScan[i]) / (y1 - y0);
-      if (r > scanLo * 1.01 && r < scanHi * 0.99) detectedBes.push(r);
-    }
-  }
-
-  const isEth = selectedAsset === 'ETH';
-  const roundStep = isEth ? 10 : 100;
-  const xMode = strategy.payoffXRangeMode || 'be10k';
-  const marginMap = {
-    be10k: isEth ? 800 : 10000,
-    be20k: isEth ? 1600 : 20000,
-    be35k: isEth ? 3000 : 35000
-  };
-  let start, end;
-  if (xMode === 'custom' && (strategy.payoffCustomMin > 0 || strategy.payoffCustomMax > 0)) {
-    start = Math.max(isEth ? 20 : 200, Number(strategy.payoffCustomMin) || Math.round(liveSpot * 0.75));
-    end = Math.max(start + (isEth ? 100 : 1000), Number(strategy.payoffCustomMax) || Math.round(liveSpot * 1.25));
-  } else {
-    const pad = marginMap[xMode] || (isEth ? 800 : 10000);
-    if (detectedBes.length > 0) {
-      const loBe = Math.min(...detectedBes), hiBe = Math.max(...detectedBes);
-      start = Math.max(isEth ? 50 : 500, Math.floor((loBe - pad) / roundStep) * roundStep);
-      end = Math.ceil((hiBe + pad) / roundStep) * roundStep;
-    } else {
-      const minRef = Math.min(...(strikes.length ? strikes : [liveSpot]), liveSpot, oneSigmaLow || liveSpot * 0.9);
-      const maxRef = Math.max(...(strikes.length ? strikes : [liveSpot]), liveSpot, oneSigmaHigh || liveSpot * 1.1);
-      start = Math.max(isEth ? 50 : 500, Math.floor((minRef - pad) / roundStep) * roundStep);
-      end = Math.ceil((maxRef + pad) / roundStep) * roundStep;
-    }
-  }
-
-  const step = Math.max(isEth ? 5 : 25, Math.round((end - start) / 140));
   const xGridSet = new Set();
   for (let p = start; p <= end; p += step) xGridSet.add(p);
-  xGridSet.add(end);
-  checkedLegs.forEach(l => { if (l.strike >= start && l.strike <= end) xGridSet.add(l.strike); });
-  twinStrikes.forEach(k => { if (k >= start && k <= end) xGridSet.add(k); });
+  epoch.activeAllLegs.forEach(l => { if (l.strike >= start && l.strike <= end) xGridSet.add(l.strike); });
+  (epochMetrics.breakevens || []).forEach(b => { if (b >= start && b <= end) xGridSet.add(b); });
+  if (epochMetrics.peakSpot >= start && epochMetrics.peakSpot <= end) xGridSet.add(epochMetrics.peakSpot);
+  if (sideTwin) {
+    if (sideTwin.callStrike >= start && sideTwin.callStrike <= end) xGridSet.add(sideTwin.callStrike);
+    if (sideTwin.putStrike >= start && sideTwin.putStrike <= end) xGridSet.add(sideTwin.putStrike);
+  }
   if (liveSpot >= start && liveSpot <= end) xGridSet.add(Math.round(liveSpot));
   const xGrid = [...xGridSet].sort((a, b) => a - b);
 
-  const dateRaw = xGrid.map(p => ({ x: p, y: evalAt(p, valTs) }));
-  const expRaw = xGrid.map(p => ({ x: p, y: evalAt(p, timeline.maxExpiry) }));
-  const datePts = insertZeroCrossings(dateRaw);
-  const expiryPts = insertZeroCrossings(expRaw);
+  const ivNum = Number(strategy.payoffIv) || strategy.liveAvgIv || chainBook.atmIv || DEFAULT_PAYOFF_IV;
+  const baseTs = timeline.baseTsMs;
+  const activeLegs = epoch.activeAllLegs;
+  const baseLegIvs = activeLegs.map(l => l.isFuture ? 0 : solveLegImpliedVolDecimal(l, refSpot, ivNum, useLiveBasis, baseTs));
+  const shockedIvsNow = activeLegs.map((l, i) => l.isFuture ? 0 : getShockedLegIvDecimal(l, baseLegIvs[i], strategy, evalTs, epoch.activeOptLegs));
+  const shockedIvsExp = activeLegs.map((l, i) => l.isFuture ? 0 : getShockedLegIvDecimal(l, baseLegIvs[i], strategy, epoch.targetExpiryMs, epoch.activeOptLegs));
+
+  const evalEpochAt = (s, ts, ivArr) => {
+    if (useNoDeltaEq) {
+      return (epoch.totalSettledUsd + evaluateDeltaRemovedOptionPnlUsd(epoch.activeOptLegs, s, ts, refSpot, polaritySign, useLiveBasis, ivNum)) * scale - feeDragScaled;
+    }
+    const activeSum = activeLegs.reduce((tot, leg, idx) => {
+      const entryU = (useLiveBasis && leg.currentPriceUsd != null) ? leg.currentPriceUsd : (leg.entryPriceUsd != null ? leg.entryPriceUsd : leg.entryPrice * liveSpot);
+      if (leg.isFuture) return tot + evaluateFutureLegPnlUsd(leg, s, polaritySign, perpModel, entryU);
+      const expMs = parseExpiryToDate(leg.expiry).getTime();
+      const yrs = Math.max(0, (expMs - ts) / (365.25 * 86400000));
+      const fwdS = getForwardPriceForExpiry(s, leg.expiry, ts, leg.asset || selectedAsset, refSpot);
+      const val = calculateOptionValue(fwdS, leg.strike, leg.type, yrs, ivArr[idx]);
+      return tot + ((leg.side === 'buy' ? 1 : -1) * polaritySign) * (val - entryU) * leg.size;
+    }, 0);
+    return (epoch.totalSettledUsd + activeSum) * scale - feeDragScaled;
+  };
+
+  // 1) Dashed curve = At Target Expiry (T1 before settlement; T2 after T1 is settled!)
+  const expiryPts = insertZeroCrossings(xGrid.map(p => ({ x: p, y: evalEpochAt(p, epoch.targetExpiryMs, shockedIvsExp) })));
+  // 2) Solid curve (filled) = Scrolled Val Date / Now (starts at 0.0d Now and morphs smoothly)
+  const scrolledPts = insertZeroCrossings(xGrid.map(p => ({ x: p, y: evalEpochAt(p, evalTs, shockedIvsNow) })));
   const zeroPts = [{ x: start, y: 0 }, { x: end, y: 0 }];
 
-  const primaryRaw = timeline.isMultiExpiry ? dateRaw : expRaw;
-  const visibleBeDots = [];
-  for (let i = 0; i < primaryRaw.length - 1; i++) {
-    const a = primaryRaw[i], b = primaryRaw[i + 1];
-    if (Math.abs(a.y) < 1e-6) visibleBeDots.push({ x: a.x, y: 0 });
-    else if ((a.y > 0 && b.y < 0) || (a.y < 0 && b.y > 0)) {
-      const xz = a.x - a.y * (b.x - a.x) / (b.y - a.y);
-      if (xz >= start && xz <= end) visibleBeDots.push({ x: xz, y: 0 });
-    }
-  }
-  const dedupBeDots = [];
-  visibleBeDots.forEach(pt => {
-    if (!dedupBeDots.length || Math.abs(pt.x - dedupBeDots[dedupBeDots.length - 1].x) > (end - start) * 0.025) {
-      dedupBeDots.push(pt);
-    }
-  });
-
-  let peakDot = null;
-  let bestPeakIdx = -1, bestPeakY = -Infinity;
-  for (let i = 1; i < primaryRaw.length - 1; i++) {
-    if (primaryRaw[i].y > bestPeakY) { bestPeakY = primaryRaw[i].y; bestPeakIdx = i; }
-  }
-  if (bestPeakIdx > 0 && bestPeakIdx < primaryRaw.length - 1 && bestPeakY > 0) {
-    const leftEndY = primaryRaw[0].y, rightEndY = primaryRaw[primaryRaw.length - 1].y;
-    if (bestPeakY > leftEndY + Math.abs(bestPeakY) * 0.03 && bestPeakY > rightEndY + Math.abs(bestPeakY) * 0.03) {
-      peakDot = { x: primaryRaw[bestPeakIdx].x, y: bestPeakY };
-    }
+  // 3) Optional Faint Gray Ghost T1 Tent ("T1 Tent, as before") when front legs have been auto-detached
+  let ghostTentPts = null;
+  let ghostLabel = '';
+  if (epoch.hasDetachedLegs && epoch.sortedGroups.length > 1) {
+    const frontGrp = epoch.sortedGroups[0];
+    const t1Ms = frontGrp.expMs;
+    const allBaseIvs = checkedLegs.map(l => l.isFuture ? 0 : solveLegImpliedVolDecimal(l, refSpot, ivNum, useLiveBasis, baseTs));
+    const allShockIvsT1 = checkedLegs.map((l, i) => l.isFuture ? 0 : getShockedLegIvDecimal(l, allBaseIvs[i], strategy, t1Ms, optChecked));
+    ghostLabel = frontGrp.expiry + ' Tent, as before';
+    ghostTentPts = xGrid.map(p => {
+      const sumAll = checkedLegs.reduce((tot, leg, idx) => {
+        const entryU = customCostUsd[idx];
+        if (leg.isFuture) return tot + evaluateFutureLegPnlUsd(leg, p, polaritySign, perpModel, entryU);
+        const expMs = parseExpiryToDate(leg.expiry).getTime();
+        const yrs = Math.max(0, (expMs - t1Ms) / (365.25 * 86400000));
+        const fwdS = getForwardPriceForExpiry(p, leg.expiry, t1Ms, leg.asset || selectedAsset, refSpot);
+        const val = calculateOptionValue(fwdS, leg.strike, leg.type, yrs, allShockIvsT1[idx]);
+        return tot + ((leg.side === 'buy' ? 1 : -1) * polaritySign) * (val - entryU) * leg.size;
+      }, 0);
+      return { x: p, y: sumAll * scale - feeDragScaled };
+    });
   }
 
-  const greenColor = '#2ebd85', redColor = '#e05858', amberDash = 'rgba(226,173,86,0.88)';
+  // Markers on Target Expiry curve: White BE dots + Green Peak dot
+  const beMarkerPts = (epochMetrics.breakevens || [])
+    .filter(b => b >= start && b <= end)
+    .map(b => ({ x: b, y: 0 }));
+
+  const peakMarkerPts = [];
+  if (!epochMetrics.uncappedUpside && epochMetrics.peakSpot != null && epochMetrics.peakSpot >= start && epochMetrics.peakSpot <= end) {
+    const pkY = evalEpochAt(epochMetrics.peakSpot, epoch.targetExpiryMs, shockedIvsExp);
+    if (pkY > 0) peakMarkerPts.push({ x: epochMetrics.peakSpot, y: pkY });
+  }
+
+  const greenColor = '#2ebd85', redColor = '#e05858';
   const greenRedSegment = { borderColor: ctx => (0.5 * (ctx.p0.parsed.y + ctx.p1.parsed.y) >= 0 ? greenColor : redColor) };
-  const greenRedDashedSegment = { borderColor: ctx => (0.5 * (ctx.p0.parsed.y + ctx.p1.parsed.y) >= 0 ? 'rgba(46,189,133,0.82)' : 'rgba(224,88,88,0.82)') };
+  const greenRedDashedSegment = { borderColor: ctx => (0.5 * (ctx.p0.parsed.y + ctx.p1.parsed.y) >= 0 ? 'rgba(46,189,133,0.86)' : 'rgba(224,88,88,0.86)') };
 
-  const makeOverlayPlugin = (bePoints, pkPoint) => ({
-    id: 'spotAndKeyPointsPlugin',
+  const spotLinePlugin = {
+    id: 'spotRefPlugin_' + strategy.id,
     afterDraw(ch) {
       const xScale = ch.scales.x, yScale = ch.scales.y;
       if (!xScale || !yScale) return;
       const ctx = ch.ctx;
-      ctx.save();
-
       if (liveSpot && liveSpot >= xScale.min && liveSpot <= xScale.max) {
         const px = xScale.getPixelForValue(liveSpot);
-        ctx.beginPath(); ctx.setLineDash([3, 3]); ctx.strokeStyle = '#7ea3f4'; ctx.lineWidth = 1.2;
+        ctx.save(); ctx.beginPath(); ctx.setLineDash([3, 3]); ctx.strokeStyle = '#7ea3f4'; ctx.lineWidth = 1.2;
         ctx.moveTo(px, yScale.top); ctx.lineTo(px, yScale.bottom); ctx.stroke();
-        ctx.setLineDash([]);
         ctx.fillStyle = '#7ea3f4'; ctx.font = '600 10px ui-monospace, monospace';
-        ctx.fillText('Spot ' + fmtUsd(liveSpot, 0), Math.min(px + 4, xScale.right - 76), yScale.top + 12);
+        ctx.fillText('Spot ' + fmtUsd(liveSpot, 0), Math.min(px + 4, xScale.right - 74), yScale.top + 12);
+        ctx.restore();
       }
-
-      ctx.setLineDash([]);
-      bePoints.forEach((bp, idx) => {
-        if (bp.x < xScale.min || bp.x > xScale.max) return;
-        const bx = xScale.getPixelForValue(bp.x), by = yScale.getPixelForValue(0);
-        ctx.beginPath(); ctx.arc(bx, by, 4, 0, Math.PI * 2);
-        ctx.fillStyle = '#ffffff'; ctx.fill();
-        ctx.lineWidth = 1.5; ctx.strokeStyle = '#12151b'; ctx.stroke();
-        ctx.fillStyle = '#d6dde6'; ctx.font = '600 10px ui-monospace, monospace';
-        const lbl = formatNumber(bp.x, 0);
-        const yOff = idx % 2 === 0 ? 14 : -8;
-        ctx.fillText(lbl, Math.max(xScale.left + 4, Math.min(bx - 18, xScale.right - 46)), Math.min(yScale.bottom - 4, Math.max(yScale.top + 12, by + yOff)));
-      });
-
-      if (pkPoint && pkPoint.x >= xScale.min && pkPoint.x <= xScale.max) {
-        const px = xScale.getPixelForValue(pkPoint.x), py = yScale.getPixelForValue(pkPoint.y);
-        ctx.beginPath(); ctx.arc(px, py, 4.5, 0, Math.PI * 2);
-        ctx.fillStyle = '#2ebd85'; ctx.fill();
-        ctx.lineWidth = 1.5; ctx.strokeStyle = '#ffffff'; ctx.stroke();
-        ctx.fillStyle = '#4cc394'; ctx.font = '700 10.5px ui-monospace, monospace';
-        const pkLbl = 'Peak ' + formatUsdSigned(pkPoint.y, 0) + ' @ ' + fmtUsd(pkPoint.x, 0);
-        ctx.fillText(pkLbl, Math.max(xScale.left + 6, Math.min(px - 36, xScale.right - 125)), Math.max(yScale.top + 22, py - 8));
-      }
-
-      ctx.restore();
-    }
-  });
-
-  const makeChartConfig = (datasets, bePoints, pkPoint) => ({
-    type: 'line',
-    data: { datasets },
-    plugins: [makeOverlayPlugin(bePoints, pkPoint)],
-    options: {
-      responsive: true, maintainAspectRatio: false, animation: false, parsing: false,
-      interaction: { mode: 'index', intersect: false },
-      plugins: {
-        legend: { position: 'top', align: 'end', labels: { color: '#a3aebf', boxWidth: 12, font: { size: 11 }, filter: i => i.text !== 'Zero Line' } },
-        tooltip: {
-          filter: i => i.datasetIndex !== 0,
-          callbacks: {
-            title: items => {
-              const px = items[0]?.parsed?.x;
-              if (px == null) return '';
-              const pctMove = liveSpot > 0 ? ((px - liveSpot) / liveSpot) * 100.0 : null;
-              const pctStr = pctMove != null ? ' (' + (pctMove >= 0 ? '+' : '') + formatNumber(pctMove, 2) + '%)' : '';
-              return selectedAsset + ': ' + fmtUsd(px, 0) + pctStr;
-            },
-            label: ctx => ctx.dataset.label + ': ' + formatUsdSigned(ctx.parsed.y, 2)
-          }
+      if (epoch.hasDetachedLegs) {
+        const cashScaled = epoch.totalSettledUsd * scale;
+        if (cashScaled >= yScale.min && cashScaled <= yScale.max) {
+          const py = yScale.getPixelForValue(cashScaled);
+          ctx.save(); ctx.beginPath(); ctx.setLineDash([4, 4]); ctx.strokeStyle = 'rgba(86, 182, 200, 0.55)'; ctx.lineWidth = 1.1;
+          ctx.moveTo(xScale.left, py); ctx.lineTo(xScale.right, py); ctx.stroke();
+          ctx.fillStyle = '#56b6c8'; ctx.font = '600 10px ui-monospace, monospace';
+          ctx.fillText('Settled ' + formatUsdSigned(cashScaled, 1) + ' fixed', xScale.left + 6, Math.max(yScale.top + 12, py - 4));
+          ctx.restore();
         }
-      },
-      scales: {
-        x: { type: 'linear', min: start, max: end, grid: { color: 'rgba(40,48,62,0.55)' }, ticks: { color: '#748094', maxTicksLimit: 8, callback: v => USD_SYM + formatNumber(v, 0) } },
-        y: { grid: { color: 'rgba(40,48,62,0.55)' }, ticks: { color: '#748094', callback: v => formatUsdSigned(v, 0) } }
       }
     }
-  });
+  };
 
-  const modeTag = useNoDeltaEq ? 'DH (No-Δ)' : (strategy.hasHedge ? 'DH (' + perpModel + ')' : 'Payoff');
-  const mainDatasets = [
-    { label: 'Zero Line', data: zeroPts, borderColor: 'rgba(148,163,184,0.32)', borderWidth: 1, pointRadius: 0, borderDash: [4, 4] }
+  const daysPassed = Math.max(0, (evalTs - baseTs) / 86400000);
+  const solidLabel = daysPassed < 0.03 ? 'Now (0.0d)' : ('Scrolled (+' + formatNumber(daysPassed, 1) + 'd)');
+  const dashedLabel = 'At Expiry, ' + epoch.targetExpiryLabel;
+
+  const datasets = [
+    { label: 'Zero Line', data: zeroPts, borderColor: 'rgba(148,163,184,0.30)', borderWidth: 1, pointRadius: 0, borderDash: [4, 4] }
   ];
-
-  if (timeline.isMultiExpiry) {
-    mainDatasets.push({
-      label: 'Back Expiry (D+' + timeline.maxDays + ')',
-      data: expiryPts, borderColor: amberDash, borderWidth: 1.7, pointRadius: 0, borderDash: [5, 4], fill: false
+  if (ghostTentPts) {
+    datasets.push({
+      label: ghostLabel,
+      data: ghostTentPts,
+      borderColor: 'rgba(163, 174, 191, 0.44)',
+      borderWidth: 1.5,
+      pointRadius: 0,
+      borderDash: [2, 4],
+      fill: false
     });
-    if (selDays !== timeline.frontDays) {
-      const frontTentPts = insertZeroCrossings(xGrid.map(p => ({ x: p, y: evalAt(p, timeline.frontExpiry) })));
-      mainDatasets.push({
-        label: 'Front Exp Tent (D+' + timeline.frontDays + ')',
-        data: frontTentPts, borderColor: 'rgba(86,182,200,0.85)', borderWidth: 1.6, pointRadius: 0, borderDash: [2, 3], fill: false
-      });
-    }
-    mainDatasets.push({
-      label: selDays === timeline.frontDays ? 'Front Exp Tent (D+' + selDays + ')' : 'Val Date (D+' + selDays + ')',
-      data: datePts, borderColor: greenColor, segment: greenRedSegment,
+  }
+  datasets.push(
+    {
+      label: dashedLabel,
+      data: expiryPts,
+      borderColor: greenColor,
+      segment: greenRedDashedSegment,
+      borderWidth: 1.85,
+      pointRadius: 0,
+      borderDash: [6, 4],
+      fill: false
+    },
+    {
+      label: solidLabel,
+      data: scrolledPts,
+      borderColor: greenColor,
+      segment: greenRedSegment,
       fill: { target: 'origin', above: 'rgba(46,189,133,0.13)', below: 'rgba(224,88,88,0.13)' },
-      borderWidth: 2.4, pointRadius: 0
+      borderWidth: 2.4,
+      pointRadius: 0
+    }
+  );
+  if (beMarkerPts.length) {
+    datasets.push({
+      label: 'Breakeven',
+      data: beMarkerPts,
+      showLine: false,
+      pointRadius: 4.5,
+      pointHoverRadius: 6,
+      pointBackgroundColor: '#ffffff',
+      pointBorderColor: '#12151b',
+      pointBorderWidth: 1.5
     });
-  } else {
-    mainDatasets.push({
-      label: modeTag + ' At Expiry',
-      data: expiryPts, borderColor: greenColor, segment: greenRedDashedSegment,
-      borderWidth: 1.8, pointRadius: 0, borderDash: [6, 4], fill: false
-    });
-    mainDatasets.push({
-      label: modeTag + ' Val Date (D+' + selDays + ')',
-      data: datePts, borderColor: greenColor, segment: greenRedSegment,
-      fill: { target: 'origin', above: 'rgba(46,189,133,0.12)', below: 'rgba(224,88,88,0.12)' },
-      borderWidth: 2.3, pointRadius: 0
+  }
+  if (peakMarkerPts.length) {
+    datasets.push({
+      label: 'Tent Peak',
+      data: peakMarkerPts,
+      showLine: false,
+      pointRadius: 5,
+      pointHoverRadius: 6.5,
+      pointBackgroundColor: '#2ebd85',
+      pointBorderColor: '#ffffff',
+      pointBorderWidth: 1.5
     });
   }
 
-  payoffChartInstances.set(strategy.id, new Chart(canvas.getContext('2d'), makeChartConfig(mainDatasets, dedupBeDots, peakDot)));
+  const hiddenLegendLabels = new Set(['Zero Line', 'Breakeven', 'Tent Peak']);
+
+  const buildOptions = () => ({
+    responsive: true, maintainAspectRatio: false, animation: false, parsing: false,
+    interaction: { mode: 'nearest', axis: 'x', intersect: false },
+    plugins: {
+      legend: {
+        position: 'top', align: 'end',
+        labels: { color: '#a3aebf', boxWidth: 12, font: { size: 11 }, filter: item => !hiddenLegendLabels.has(item.text) }
+      },
+      tooltip: {
+        filter: item => item.dataset.label !== 'Zero Line',
+        callbacks: {
+          title: items => {
+            const xVal = items[0]?.parsed?.x;
+            if (xVal == null) return '';
+            const pctMove = liveSpot > 0 ? ((xVal - liveSpot) / liveSpot) * 100.0 : 0;
+            return selectedAsset + ' ' + fmtUsd(xVal, 0) + ' (' + (pctMove >= 0 ? '+' : '') + formatNumber(pctMove, 2) + '% vs Spot)';
+          },
+          label: ctx => ctx.dataset.label + ': ' + formatUsdSigned(ctx.parsed.y, 2)
+        }
+      }
+    },
+    scales: {
+      x: { type: 'linear', min: start, max: end, grid: { color: 'rgba(40,48,62,0.55)' }, ticks: { color: '#748094', maxTicksLimit: 8, callback: v => USD_SYM + formatNumber(v, 0) } },
+      y: { grid: { color: 'rgba(40,48,62,0.55)' }, ticks: { color: '#748094', callback: v => formatUsdSigned(v, 0) } }
+    }
+  });
+
+  payoffChartInstances.set(strategy.id, new Chart(canvas.getContext('2d'), {
+    type: 'line',
+    data: { datasets },
+    plugins: [spotLinePlugin],
+    options: buildOptions()
+  }));
 
   if (vanillaCanvas && sideTwin) {
     const mode = strategy.payoffScaleMode || 'unit1';
     const vScale = mode === 'whale' ? (strategy.amount || 1) : (mode === '1r' && sideTwin.metrics.maxRiskUsd > 0 ? (getTargetTradeRiskUsd(strategy) / sideTwin.metrics.maxRiskUsd) : 1.0);
     const vFee = computeDeribitComboFeeUsd(sideTwin.legs, liveSpot) * vScale;
-    const ivDec = sliderIvPct / 100.0;
+    const ivDec = ivNum / 100.0;
+    const vExpMs = parseExpiryToDate(sideTwin.expiry).getTime();
     const evalVanilla = (s, ts) => sideTwin.legs.reduce((tot, tl) => {
-      const yrs = Math.max(0, (parseExpiryToDate(tl.expiry).getTime() - ts) / (365.25 * 86400000));
-      const val = yrs <= 1e-6
-        ? (tl.type === 'Call' ? Math.max(0, s - tl.strike) : Math.max(0, tl.strike - s))
-        : calculateOptionValue(s, tl.strike, tl.type, yrs, ivDec);
+      const yrs = Math.max(0, (vExpMs - ts) / (365.25 * 86400000));
+      const fwdS = getForwardPriceForExpiry(s, tl.expiry, ts, tl.asset || selectedAsset, liveSpot);
+      const val = calculateOptionValue(fwdS, tl.strike, tl.type, yrs, ivDec);
       return tot + (tl.side === 'buy' ? 1 : -1) * (val - tl.entryPriceUsd) * tl.size * vScale;
     }, 0) - vFee;
-    const vExpPts = insertZeroCrossings(xGrid.map(p => ({ x: p, y: evalVanilla(p, timeline.maxExpiry) })));
-    const vCurPts = insertZeroCrossings(xGrid.map(p => ({ x: p, y: evalVanilla(p, valTs) })));
-    const vDatasets = [
-      { label: 'Zero Line', data: zeroPts, borderColor: 'rgba(148,163,184,0.32)', borderWidth: 1, pointRadius: 0, borderDash: [4, 4] },
-      { label: 'Vanilla Expiry', data: vExpPts, borderColor: greenColor, segment: greenRedDashedSegment, borderWidth: 1.8, pointRadius: 0, borderDash: [6, 4], fill: false },
-      { label: 'Vanilla Val Date', data: vCurPts, borderColor: greenColor, segment: greenRedSegment, fill: { target: 'origin', above: 'rgba(46,189,133,0.12)', below: 'rgba(224,88,88,0.12)' }, borderWidth: 2.2, pointRadius: 0 }
-    ];
-    payoffChartInstances.set(strategy.id + '_vanilla', new Chart(vanillaCanvas.getContext('2d'), makeChartConfig(vDatasets, (sideTwin.metrics.breakevens || []).map(x => ({ x, y: 0 })), null)));
+    const vExpPts = insertZeroCrossings(xGrid.map(p => ({ x: p, y: evalVanilla(p, vExpMs) })));
+    const vCurPts = insertZeroCrossings(xGrid.map(p => ({ x: p, y: evalVanilla(p, Math.min(vExpMs, evalTs)) })));
+    payoffChartInstances.set(strategy.id + '_vanilla', new Chart(vanillaCanvas.getContext('2d'), {
+      type: 'line',
+      data: {
+        datasets: [
+          { label: 'Zero Line', data: zeroPts, borderColor: 'rgba(148,163,184,0.30)', borderWidth: 1, pointRadius: 0, borderDash: [4, 4] },
+          { label: 'Vanilla At Expiry', data: vExpPts, borderColor: greenColor, segment: greenRedDashedSegment, borderWidth: 1.8, pointRadius: 0, borderDash: [6, 4], fill: false },
+          { label: 'Vanilla Scrolled', data: vCurPts, borderColor: greenColor, segment: greenRedSegment, fill: { target: 'origin', above: 'rgba(46,189,133,0.13)', below: 'rgba(224,88,88,0.13)' }, borderWidth: 2.3, pointRadius: 0 }
+        ]
+      },
+      plugins: [spotLinePlugin],
+      options: buildOptions()
+    }));
   }
 }
 
@@ -480,9 +698,8 @@ function renderDrawerPricerTab(strategy, body, spot, ivUsed, polaritySign) {
   const checkedLegs = getCheckedLegs(strategy);
   const pct = strategy.limitSliderPct ?? 50, budget = getTargetTradeRiskUsd(strategy);
   const perpModel = strategy.perpModel || v2Settings.perpPayoffModel || 'linear';
-  const baseM = computeExactUsdMetrics(checkedLegs, null, polaritySign, 0, strategy.btcPriceAtEntry, perpModel);
-  const plateauFallback = (strategy.plateauUsd != null && strategy.plateauUsd < -10) ? Math.abs(strategy.plateauUsd) : null;
-  const refRisk = baseM.maxRiskUsd || (polaritySign === -1 ? strategy.fadeMaxRiskUsd : strategy.copyMaxRiskUsd) || plateauFallback;
+  const baseM = computeUnifiedStrategyMetrics(checkedLegs, null, polaritySign, 0, strategy.btcPriceAtEntry, perpModel, ivUsed);
+  const refRisk = baseM.maxRiskUsd || (polaritySign === -1 ? strategy.fadeMaxRiskUsd : strategy.copyMaxRiskUsd);
   const scale = (refRisk && refRisk > 0) ? (budget / refRisk) : (1 / (strategy.amount || 1));
 
   const calcForPct = sliderVal => {
@@ -504,7 +721,7 @@ function renderDrawerPricerTab(strategy, body, spot, ivUsed, polaritySign) {
       }
     });
     const feeUsd = computeDeribitComboFeeUsd(checkedLegs, spot, simPricesUsd);
-    const m = computeExactUsdMetrics(checkedLegs, simPricesUsd, polaritySign, feeUsd, spot, perpModel);
+    const m = computeUnifiedStrategyMetrics(checkedLegs, simPricesUsd, polaritySign, feeUsd, spot, perpModel, ivUsed);
     return { simPricesNative, simPricesUsd, feeUsd, metrics: m };
   };
 
@@ -513,10 +730,10 @@ function renderDrawerPricerTab(strategy, body, spot, ivUsed, polaritySign) {
     ? '<div class="exec-box" style="border-color:rgba(168,85,247,0.45)">' +
     '<h4 style="color:#c084fc">Retail Vanilla Option Alternative (Zero Perp Re-Hedge Fee)</h4>' +
     '<div class="num" style="font-size:12px;color:var(--ink-secondary);line-height:1.7">' +
-    '<div>• Recommended Structure: <strong style="color:#fff">' + twin.label + '</strong></div>' +
-    '<div>• 0.1 BTC Lot Debit Cost (Live Ask): <strong>' + fmtUsd(twin.unitCostUsd * 0.1, 2) + '</strong></div>' +
-    '<div>• Breakevens: <strong>' + (twin.metrics.breakevens.map(b => fmtUsd(b, 0)).join(' / ') || '-') + '</strong> (±' + formatNumber(twin.metrics.beMovePct, 2) + '%)</div>' +
-    '<div style="margin-top:8px"><button class="btn btn-xs btn-purple" type="button" id="stageVanillaBtn_' + strategy.id + '">⚡ Stage Retail Vanilla Straddle/Strangle</button></div>' +
+    '<div>\u2022 Recommended Structure: <strong style="color:#fff">' + twin.label + '</strong></div>' +
+    '<div>\u2022 0.1 BTC Lot Debit Cost (Live Ask): <strong>' + fmtUsd(twin.unitCostUsd * 0.1, 2) + '</strong></div>' +
+    '<div>\u2022 Breakevens: <strong>' + (twin.metrics.breakevens.map(b => fmtUsd(b, 0)).join(' / ') || '-') + '</strong> (\u00B1' + formatNumber(twin.metrics.beMovePct, 2) + '%)</div>' +
+    '<div style="margin-top:8px"><button class="btn btn-xs btn-purple" type="button" id="stageVanillaBtn_' + strategy.id + '">\u26A1 Stage Retail Vanilla Straddle/Strangle</button></div>' +
     '</div>' +
     '</div>'
     : '';
@@ -525,19 +742,19 @@ function renderDrawerPricerTab(strategy, body, spot, ivUsed, polaritySign) {
   body.innerHTML =
     '<div class="exec-grid">' +
     '<div class="exec-box">' +
-    '<h4>Tick-Safe Limit Pricer (' + checkedLegs.length + ' Checked Legs · ' + (polaritySign === -1 ? 'FADE' : 'COPY') + ')</h4>' +
+    '<h4>Tick-Safe Limit Pricer (' + checkedLegs.length + ' Checked Legs \u00B7 ' + (polaritySign === -1 ? 'FADE' : 'COPY') + ')</h4>' +
     '<div style="display:flex;align-items:center;gap:10px;margin:10px 0"><span style="font-size:11px;color:var(--muted)">Passive Bid</span><input id="limitSlider_' + strategy.id + '" type="range" min="0" max="100" step="5" value="' + pct + '" style="flex:1"><span style="font-size:11px;color:var(--muted)">Cross Ask</span></div>' +
     '<div id="limitReadout_' + strategy.id + '" class="num" style="font-size:12.5px;line-height:1.7"></div>' +
-    '<div style="margin-top:10px"><button class="btn btn-xs ' + (polaritySign === -1 ? 'btn-cyan' : 'btn-primary') + '" type="button" id="stageBtn_' + strategy.id + '">⚡ Stage Checked Limit Orders (BUY First)</button></div>' +
+    '<div style="margin-top:10px"><button class="btn btn-xs ' + (polaritySign === -1 ? 'btn-cyan' : 'btn-primary') + '" type="button" id="stageBtn_' + strategy.id + '">\u26A1 Stage Checked Limit Orders (BUY First)</button></div>' +
     '</div>' +
     twinBoxHtml +
     '<div class="exec-box">' +
-    '<h4>V4.1 Sizing &amp; Terminal Expectation</h4>' +
+    '<h4>V4.2 Sizing &amp; Terminal Expectation</h4>' +
     '<div style="font-size:12px;color:var(--ink-secondary);line-height:1.75" class="num">' +
-    '<div>• Target 1R Budget: <strong>' + fmtUsd(budget, 0) + '</strong></div>' +
-    '<div>• Est. Combo + Hedge Fee (Scaled): <strong>' + fmtUsd(computeDeribitComboFeeUsd(checkedLegs, spot) * scale, 2) + '</strong></div>' +
-    '<div>• Expected Terminal PnL: <strong>' + (expStats.expectedTerminalPnlUsd != null ? formatUsdSigned(expStats.expectedTerminalPnlUsd * scale, 0) : '-') + '</strong></div>' +
-    '<div>• Net Probability of Profit: <strong>' + (expStats.popPct != null ? formatNumber(expStats.popPct, 1) + '%' : '-') + '</strong></div>' +
+    '<div>\u2022 Target 1R Budget: <strong>' + fmtUsd(budget, 0) + '</strong></div>' +
+    '<div>\u2022 Est. Combo + Hedge Fee (Scaled): <strong>' + fmtUsd(computeDeribitComboFeeUsd(checkedLegs, spot) * scale, 2) + '</strong></div>' +
+    '<div>\u2022 Expected Terminal PnL: <strong>' + (expStats.expectedTerminalPnlUsd != null ? formatUsdSigned(expStats.expectedTerminalPnlUsd * scale, 0) : '-') + '</strong></div>' +
+    '<div>\u2022 Net Probability of Profit: <strong>' + (expStats.popPct != null ? formatNumber(expStats.popPct, 1) + '%' : '-') + '</strong></div>' +
     '</div>' +
     '</div>' +
     '</div>';
@@ -545,11 +762,10 @@ function renderDrawerPricerTab(strategy, body, spot, ivUsed, polaritySign) {
   const updateReadout = val => {
     strategy.limitSliderPct = val;
     const { simPricesNative, metrics } = calcForPct(val);
+    const rrLabel = metrics.isMultiExpiry ? 'R (Tent @ ' + metrics.frontExpiry + ')' : 'R';
     const rrTxt = metrics.rr === Infinity
-      ? (metrics.beMovePct != null ? 'BE ±' + formatNumber(metrics.beMovePct, 2) + '% (Uncapped)' : '∞ Upside')
-      : (metrics.rr != null
-        ? formatNumber(metrics.rr, 2) + 'R' + (metrics.isFrontExpiryMetric ? ' (Front Exp)' : '')
-        : (strategy.plateauRr != null ? 'Plateau ' + formatNumber(strategy.plateauRr, 1) + 'x' : '-'));
+      ? (metrics.beMovePct != null ? 'BE \u00B1' + formatNumber(metrics.beMovePct, 2) + '% (Uncapped)' : '\u221E Upside')
+      : (metrics.rr != null ? formatNumber(metrics.rr, 2) + rrLabel : '-');
     document.getElementById('limitReadout_' + strategy.id).innerHTML =
       '<div>Book Aggression: <strong>' + val + '%</strong> (Tick-Rounded)</div>' +
       '<div>Net Setup Quality: <strong class="pnl-pos">' + rrTxt + '</strong></div>' +
@@ -590,11 +806,12 @@ async function renderDrawerDepthTab(strategy, body, polaritySign) {
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const json = await res.json(), r = json.result || {};
       const uSpot = r.underlying_price || chainBook.btcSpot || strategy.btcPriceAtEntry || 65000;
-      const fmtLvl = b => leg.isFuture ? (fmtUsd(b[0], 1) + ' (' + fmtUsd(b[1], 0) + ')') : (formatNumber(b[0], 4) + ' [' + fmtUsd(b[0] * uSpot, 0) + '] × ' + formatNumber(b[1], 1));
-      const bids = (r.bids || []).map(fmtLvl).join(' · ') || 'No Bid';
-      const asks = (r.asks || []).map(fmtLvl).join(' · ') || 'No Ask';
+      const fmtLvl = b => leg.isFuture ? (fmtUsd(b[0], 1) + ' (' + fmtUsd(b[1], 0) + ')') : (formatNumber(b[0], 4) + ' [' + fmtUsd(b[0] * uSpot, 0) + '] \u00D7 ' + formatNumber(b[1], 1));
+      const bids = (r.bids || []).map(fmtLvl).join(' \u00B7 ') || 'No Bid';
+      const asks = (r.asks || []).map(fmtLvl).join(' \u00B7 ') || 'No Ask';
       const mySide = ((leg.side === 'buy' ? 1 : -1) * polaritySign) > 0 ? 'BUY' : 'SELL';
-      return '<div class="exec-box"><h4>Whale: <span class="' + (leg.side === 'buy' ? 'pnl-pos' : 'pnl-neg') + '">' + leg.side.toUpperCase() + '</span> · My Side: <span class="' + (mySide === 'BUY' ? 'pnl-pos' : 'pnl-neg') + '">' + mySide + '</span> ' + leg.instrument + '</h4><div class="num" style="font-size:11.5px;line-height:1.65;color:var(--ink-secondary)"><div>IV: <strong>' + (r.mark_iv ? formatNumber(r.mark_iv, 1) + '%' : 'Future') + '</strong> · OI: <strong>' + formatNumber(r.open_interest, 0) + '</strong></div><div class="pnl-neg">Asks (Long Ref): ' + asks + '</div><div class="pnl-pos">Bids (Short Ref): ' + bids + '</div></div></div>';
+      const fwdHint = !leg.isFuture && r.underlying_price ? ' \u00B7 Fwd: <strong>' + fmtUsd(r.underlying_price, 0) + '</strong>' : '';
+      return '<div class="exec-box"><h4>Whale: <span class="' + (leg.side === 'buy' ? 'pnl-pos' : 'pnl-neg') + '">' + leg.side.toUpperCase() + '</span> \u00B7 My Side: <span class="' + (mySide === 'BUY' ? 'pnl-pos' : 'pnl-neg') + '">' + mySide + '</span> ' + leg.instrument + '</h4><div class="num" style="font-size:11.5px;line-height:1.65;color:var(--ink-secondary)"><div>IV: <strong>' + (r.mark_iv ? formatNumber(r.mark_iv, 1) + '%' : 'Future') + '</strong>' + fwdHint + '</div><div class="pnl-neg">Asks (Long Ref): ' + asks + '</div><div class="pnl-pos">Bids (Short Ref): ' + bids + '</div></div></div>';
     }));
     body.innerHTML = '<div class="exec-grid">' + cards.join('') + '</div>';
   } catch (err) {
