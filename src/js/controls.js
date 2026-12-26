@@ -263,7 +263,7 @@ function downloadDatasetAsJsonl() {
 function exportStrategiesCSV() {
   const list = getFilteredStrategies();
   if (!list.length) { showBanner('No filtered strategies to export.', 'warn'); return; }
-  const header = ['RFQ_ID', 'ComboID', 'Direction', 'AmountCts', 'Clips', 'WhaleStrategy', 'Tier1_Sleeve', 'SigInsider', 'PlateauRR', 'EffectiveRR', 'Tier2_1_Size', 'Tier2_2_Session', 'Tier2_3_Burst', 'Tier3_Mega', 'EntrySpotUSD', 'BeMovePct', 'CheckedMaxRiskUSD', 'WhaleMTM_USD', 'WhaleMTM_Pct', 'MyActionMTM_USD', 'MyActionMTM_Pct', 'Legs_USD_AskBid'];
+  const header = ['RFQ_ID', 'ComboID', 'ComboCode', 'ComboType', 'Direction', 'AmountCts', 'Clips', 'WhaleStrategy', 'Tier1_Sleeve', 'SigInsider', 'PlateauRR', 'EffectiveRR', 'Tier2_1_Size', 'Tier2_2_Session', 'Tier2_3_Burst', 'Tier3_Mega', 'EntrySpotUSD', 'BeMovePct', 'CheckedMaxRiskUSD', 'WhaleMTM_USD', 'WhaleMTM_Pct', 'MyActionMTM_USD', 'MyActionMTM_Pct', 'Legs_USD_AskBid'];
   const esc = v => {
     if (v == null) return '';
     const s = String(v);
@@ -272,7 +272,7 @@ function exportStrategiesCSV() {
   const rows = list.map(s => {
     const legsTxt = getCheckedLegs(s).map(l => l.side.toUpperCase() + ' ' + formatNumber(l.size, 2) + 'x ' + l.instrument + ' Entry=' + fmtUsd(l.entryPriceUsd, 0) + ' Now(' + (l.quoteSideUsed || '-') + ')=' + fmtUsd(l.currentPriceUsd, 0)).join(' ; ');
     return [
-      s.id, s.comboId, s.rfqDirection, s.amount, s.campaignClips, s.strategyName,
+      s.id, s.comboId || '', s.comboCode || '', s.comboType || '', s.rfqDirection, s.amount, s.campaignClips, s.strategyName,
       s.sleeveFull || 'WATCH', s.isInsider ? 'YES' : 'NO',
       s.plateauRr === Infinity ? 'INF' : (s.plateauRr != null ? s.plateauRr.toFixed(2) : ''),
       s.effectiveRr === Infinity ? 'INF' : (s.effectiveRr != null ? s.effectiveRr.toFixed(3) : ''),

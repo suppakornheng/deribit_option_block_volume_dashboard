@@ -284,3 +284,21 @@ a[href*="zPythonSafez"]:not([onclick]) {
   grid-template-columns: 1fr 1fr;
   gap: 4px;
 }
+
+/* V4.3 Official Deribit Combo Type Badge & Syntax Pill */
+.badge-combo-type {
+  background: rgba(56, 163, 184, 0.13);
+  color: #6bc5d6 !important;
+  border: 1px solid rgba(56, 163, 184, 0.34);
+  font-weight: 600;
+}
+
+.combo-id-inline {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--ink-secondary);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 5px;
+}

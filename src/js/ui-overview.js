@@ -94,7 +94,7 @@ function jumpToIdeaFromPortfolio(strategyId) {
   dateFilterFrom = null;
   dateFilterTo = null;
   document.getElementById('strikeFilterChip')?.classList.add('hidden');
-  ['strategyFilter', 'sessionFilter', 'tier2SizeFilter', 'expiryFilter'].forEach(id => {
+  ['strategyFilter', 'comboTypeFilter', 'sessionFilter', 'tier2SizeFilter', 'expiryFilter'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.value = 'All';
   });
@@ -137,6 +137,7 @@ function copyOrderTicket(strategyId, btnEl, forceType = null) {
   const sigHeader = s.isInsider ? ' [SIG_INSIDER \u00B7 ' + (s.plateauRr === Infinity ? 'Credit \u221E' : formatNumber(s.plateauRr, 1) + 'x Plateau') + ']' : (s.isSignal ? ' [' + s.sleeveFull + ']' : '');
   const lines = [
     '\u{1F40B} WHALE BLOCK RFQ V4.2: ' + s.strategyName + sigHeader,
+    ...(s.comboType ? ['Combo: ' + s.comboType + ' [' + s.comboId + ']'] : []),
     'ID: ' + s.id + ' | Size: ' + formatNumber(s.amount, 1) + ' cts | Spot: ' + fmtUsd(s.btcPriceAtEntry, 0) + ' | DTE: ' + formatNumber(s.entryDte, 1) + 'd',
     'Time: ' + tInfo.plainText,
     'YOUR ACTION: ' + s.actionStructure + ' | My 1R Alloc: ' + fmtUsd(budget, 0)

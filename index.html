@@ -313,6 +313,54 @@
               <option value="Multi-Expiry Combo">Multi-Expiry Combo</option>
             </optgroup>
           </select>
+          <select id="comboTypeFilter" onchange="renderCurrentView()" title="Filter by Official Deribit combo_id Type">
+            <option value="All">All Deribit Combos</option>
+            <option value="HAS_COMBO">🏷 Official Combos Only (combo_id ≠ null)</option>
+            <option value="NO_COMBO">Custom / Single-Leg (combo_id = null)</option>
+            <optgroup label="Spreads &amp; Ratio Spreads">
+              <option value="CS">CS — Call Spread</option>
+              <option value="PS">PS — Put Spread</option>
+              <option value="CSR12">CSR12 — Call Ratio Spread 1×2</option>
+              <option value="CSR13">CSR13 — Call Ratio Spread 1×3</option>
+              <option value="CSR23">CSR23 — Call Ratio Spread 2×3</option>
+              <option value="PSR12">PSR12 — Put Ratio Spread 1×2</option>
+              <option value="PSR13">PSR13 — Put Ratio Spread 1×3</option>
+              <option value="PSR23">PSR23 — Put Ratio Spread 2×3</option>
+              <option value="FS">FS — Future Spread</option>
+            </optgroup>
+            <optgroup label="Volatility &amp; Skew">
+              <option value="STRD">STRD — Straddle</option>
+              <option value="STRG">STRG — Strangle</option>
+              <option value="GUTS">GUTS — Strangle (ITM)</option>
+              <option value="RR">RR — Risk Reversal</option>
+              <option value="RRITM">RRITM — Risk Reversal (ITM)</option>
+            </optgroup>
+            <optgroup label="Calendars &amp; Diagonals">
+              <option value="CCAL">CCAL — Call Calendar Spread</option>
+              <option value="PCAL">PCAL — Put Calendar Spread</option>
+              <option value="CDIAG">CDIAG — Call Diagonal Calendar Spread</option>
+              <option value="PDIAG">PDIAG — Put Diagonal Calendar Spread</option>
+              <option value="STDC">STDC — Straddle Calendar</option>
+              <option value="DSTDC">DSTDC — Straddle Calendar (Diagonal)</option>
+            </optgroup>
+            <optgroup label="Butterflies, Ladders &amp; Condors">
+              <option value="CBUT">CBUT — Call Butterfly</option>
+              <option value="PBUT">PBUT — Put Butterfly</option>
+              <option value="IBUT">IBUT — Iron Butterfly</option>
+              <option value="CBUT111">CBUT111 — Skinny Call Butterfly</option>
+              <option value="PBUT111">PBUT111 — Skinny Put Butterfly</option>
+              <option value="CLAD">CLAD — Call Ladder</option>
+              <option value="PLAD">PLAD — Put Ladder</option>
+              <option value="CCOND">CCOND — Call Condor</option>
+              <option value="PCOND">PCOND — Put Condor</option>
+              <option value="ICOND">ICOND — Iron Condor</option>
+            </optgroup>
+            <optgroup label="Synthetics &amp; Arb">
+              <option value="REV">REV — Reversal / Conversion</option>
+              <option value="BOX">BOX — Box</option>
+              <option value="JR">JR — Jelly Roll</option>
+            </optgroup>
+          </select>
           <select id="sessionFilter" onchange="renderCurrentView()">
             <option value="All">All T2.2 Sessions</option>
             <option value="US">US (14–22 UTC · Copy +0.38R)</option>
@@ -368,6 +416,7 @@
               <option value="hedgeNotionalUsd:-1">JSONL hedge.amount USD (High→Low)</option>
               <option value="rfqDirCode:1">JSONL direction (BUY→SELL)</option>
               <option value="comboIdSort:1">JSONL combo_id (A→Z)</option>
+              <option value="comboTypeSort:1">Deribit Combo Type (A→Z)</option>
             </optgroup>
           </select>
           <button id="sortDirBtn" class="btn btn-xs" type="button" onclick="flipSortDirection()"

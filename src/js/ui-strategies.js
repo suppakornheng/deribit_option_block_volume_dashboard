@@ -18,6 +18,7 @@ function getPortfolioCapState() {
 function getFilteredStrategies() {
   const expiryFilter = document.getElementById('expiryFilter')?.value || 'All';
   const stratFilter = document.getElementById('strategyFilter')?.value || 'All';
+  const comboFilter = document.getElementById('comboTypeFilter')?.value || 'All';
   const sessFilter = document.getElementById('sessionFilter')?.value || 'All';
   const sizeFilter = document.getElementById('tier2SizeFilter')?.value || 'All';
   const minRisk = Number(document.getElementById('minRiskInput')?.value) || 0;
@@ -41,6 +42,9 @@ function getFilteredStrategies() {
 
   if (expiryFilter !== 'All') list = list.filter(s => s.legs.some(l => l.expiry === expiryFilter));
   if (stratFilter !== 'All') list = list.filter(s => s.strategyName === stratFilter);
+  if (comboFilter === 'HAS_COMBO') list = list.filter(s => Boolean(s.comboCode));
+  else if (comboFilter === 'NO_COMBO') list = list.filter(s => !s.comboCode);
+  else if (comboFilter !== 'All') list = list.filter(s => s.comboCode === comboFilter);
   if (sessFilter !== 'All') list = list.filter(s => s.sessionTag === sessFilter);
   if (sizeFilter !== 'All') list = list.filter(s => s.sizeBucket === sizeFilter);
   if (selectedStrikeFilter != null) list = list.filter(s => s.legs.some(l => l.strike === selectedStrikeFilter));
@@ -53,6 +57,7 @@ function getFilteredStrategies() {
   }
   if (q) {
     list = list.filter(s => {
+      if ((s.comboType && s.comboType.toLowerCase().includes(q)) || (s.comboCode && s.comboCode.toLowerCase().includes(q))) return true;
       if (s.id.toLowerCase().includes(q) || s.comboId.toLowerCase().includes(q) || s.strategyName.toLowerCase().includes(q) || s.actionStructure.toLowerCase().includes(q)) return true;
       if (s.sleeve && s.sleeve.toLowerCase().includes(q)) return true;
       if (s.isInsider && ('sig_insider'.includes(q) || 'insider'.includes(q) || 'plateau'.includes(q))) return true;
@@ -62,6 +67,13 @@ function getFilteredStrategies() {
 
   const { by, dir } = strategiesSort;
   list.sort((a, b) => {
+    if (by === 'comboTypeSort' || by === 'comboIdSort') {
+      const sa = String(a[by] || ''), sb = String(b[by] || '');
+      if (!sa && !sb) return 0;
+      if (!sa) return 1;
+      if (!sb) return -1;
+      return sa.localeCompare(sb) * dir;
+    }
     if (by === 'comboIdSort') return String(a.comboIdSort || '').localeCompare(String(b.comboIdSort || '')) * dir;
     const fallback = dir === 1 ? Infinity : -Infinity;
     const va = a[by] == null || Number.isNaN(a[by]) ? fallback : (a[by] === Infinity ? 1e12 : a[by]);
@@ -273,7 +285,7 @@ function renderStrategiesTable() {
       '<div>' +
       '<div style="display:flex;align-items:center;gap:6px;margin-bottom:4px;flex-wrap:wrap"><strong class="num" style="font-size:14px">#' + strategy.id + '</strong><span class="badge badge-neutral">' + strategy.rfqDirection.toUpperCase() + ' PKG \u00B7 ' + formatNumber(strategy.amount, 1) + ' cts</span></div>' +
       '<div style="font-weight:700;color:' + (strategy.isInsider ? '#e2ad56' : (isFade ? '#56b6c8' : (strategy.hasHedge ? '#b392eb' : '#7ea3f4'))) + ';margin-bottom:4px">' + strategy.strategyName + '</div>' +
-      (strategy.comboId ? '<div class="num" style="font-size:10.5px;color:var(--muted);margin-bottom:4px">combo: ' + strategy.comboId + '</div>' : '') +
+      (strategy.comboType ? '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:5px"><span class="badge badge-combo-type">\u{1F3F7} ' + strategy.comboCode + ' \u00b7 ' + strategy.comboType + '</span><code class="combo-id-inline">' + strategy.comboId + '</code></div>' : '') +
       subStructHtml +
       '<div style="display:flex;flex-wrap:wrap;gap:4px">' + extraBadges.join('') + '</div>' +
       '</div>' +

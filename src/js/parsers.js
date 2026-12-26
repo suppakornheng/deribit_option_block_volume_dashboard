@@ -168,7 +168,7 @@ function processAndRenderPositions() {
     const structureSig = sigOpt + (hasHedge ? '|DH:' + inlineFutLegs.map(f => f.side).join(',') : '|UNHEDGED');
 
     rawClips.push({
-      id, numericId: Number(rfq.id) || idx, comboId: String(rfq.combo_id || ''),
+      id, numericId: Number(rfq.id) || idx, comboId: (typeof rfq.combo_id === 'string' ? rfq.combo_id.trim() : ''),
       timestamp: tsMs, amount, rfqDirection: String(rfq.direction || 'buy').toLowerCase(),
       rawMarkPrice: rfq.mark_price != null && Number.isFinite(Number(rfq.mark_price)) ? Number(rfq.mark_price) : null,
       hedgeNotionalUsd, entryDte, backEntryDte, liveDte, primaryExpiryKey,
@@ -249,7 +249,17 @@ function processAndRenderPositions() {
       : (insiderInfo.peakProfitUsd || null);
 
     const stratObj = {
-      id: lead.id, numericId: lead.numericId, comboId: lead.comboId, comboIdSort: lead.comboId || strategyName || '',
+      id: lead.id, numericId: lead.numericId, ...(function () {
+        const rawCid = (typeof grp !== 'undefined' && Array.isArray(grp) ? (grp.find(c => c.comboId)?.comboId || lead.comboId) : lead.comboId) || '';
+        const parsed = parseDeribitComboId(rawCid);
+        return {
+          comboId: parsed.comboId,
+          comboCode: parsed.comboCode,
+          comboType: parsed.comboType,
+          comboIdSort: parsed.comboId,
+          comboTypeSort: parsed.comboType
+        };
+      })(),
       clipIds, campaignClips: grp.length, rawClipObjects, promotedByClips, timestamp: lead.timestamp, timestampMsec: lead.timestamp,
       sessionTag, amount: totalAmount, totalLegQty: optLegsOnly.reduce((s, l) => s + l.size, 0),
       legCount: mergedLegs.length, rawMarkPrice: lead.rawMarkPrice, hedgeNotionalUsd: totalHedgeUsd,

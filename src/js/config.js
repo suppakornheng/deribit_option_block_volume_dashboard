@@ -49,3 +49,56 @@ const V3_SLEEVE_TABLE = [
   { sleeve: 'S5_Copy_SynthLongVol_DH', mode: 'COPY', actionDesc: 'COPY DH Synth Straddle (BE <6% -> Retail Vanilla Twin)', weight: 0.75, isSignals: '9 (4 exp)', isWin: 11.1, isEv: -0.080, oosSignals: '6 (4 exp)', oosWin: 100.0, oosEv: 0.874, oosSumR: 5.24 },
   { sleeve: 'R6_SIG_INSIDER_Convex', mode: 'COPY', actionDesc: 'COPY Multi-Leg Convex / Financed Cal-Diag (>=150 cts, DTE <=15d, Plateau >=6x -> Capped Spread)', weight: 1.15, isSignals: '9 (7 exp)', isWin: 55.6, isEv: 3.420, oosSignals: '6 (5 exp)', oosWin: 83.3, oosEv: 4.810, oosSumR: 28.82 }
 ];
+
+
+// Official 33 Deribit Combo Types (combo_id is trusted as single source of truth; null -> empty)
+const DERIBIT_COMBO_TYPES = {
+  FS: 'Future Spread',
+  CS: 'Call Spread',
+  CSR12: 'Call Ratio Spread 1\u00d72',
+  CSR13: 'Call Ratio Spread 1\u00d73',
+  CSR23: 'Call Ratio Spread 2\u00d73',
+  PS: 'Put Spread',
+  PSR12: 'Put Ratio Spread 1\u00d72',
+  PSR13: 'Put Ratio Spread 1\u00d73',
+  PSR23: 'Put Ratio Spread 2\u00d73',
+  STRD: 'Straddle',
+  STRG: 'Strangle',
+  GUTS: 'Strangle (ITM)',
+  RR: 'Risk Reversal',
+  RRITM: 'Risk Reversal (ITM)',
+  CCAL: 'Call Calendar Spread',
+  PCAL: 'Put Calendar Spread',
+  CDIAG: 'Call Diagonal Calendar Spread',
+  PDIAG: 'Put Diagonal Calendar Spread',
+  STDC: 'Straddle Calendar',
+  DSTDC: 'Straddle Calendar (Diagonal)',
+  REV: 'Reversal / Conversion',
+  CBUT: 'Call Butterfly',
+  PBUT: 'Put Butterfly',
+  IBUT: 'Iron Butterfly',
+  CBUT111: 'Skinny Call Butterfly',
+  PBUT111: 'Skinny Put Butterfly',
+  CLAD: 'Call Ladder',
+  PLAD: 'Put Ladder',
+  CCOND: 'Call Condor',
+  PCOND: 'Put Condor',
+  ICOND: 'Iron Condor',
+  BOX: 'Box',
+  JR: 'Jelly Roll'
+};
+
+function parseDeribitComboId(rawComboId) {
+  if (typeof rawComboId !== 'string') return { comboId: '', comboCode: '', comboType: '' };
+  const trimmed = rawComboId.trim();
+  if (!trimmed || trimmed.toLowerCase() === 'null') return { comboId: '', comboCode: '', comboType: '' };
+  const parts = trimmed.split('-');
+  if (parts.length < 2) return { comboId: '', comboCode: '', comboType: '' };
+  const knownAssets = new Set(['BTC', 'ETH', 'SOL', 'USDC', 'XRP', 'BNB', 'PAXG']);
+  const codeIdx = knownAssets.has(parts[0].toUpperCase()) ? 1 : 0;
+  let code = (parts[codeIdx] || '').toUpperCase();
+  if (code === 'STG') code = 'STRG';
+  const comboType = DERIBIT_COMBO_TYPES[code];
+  if (!comboType) return { comboId: '', comboCode: '', comboType: '' };
+  return { comboId: trimmed, comboCode: code, comboType };
+}
